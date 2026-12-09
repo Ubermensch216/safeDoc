@@ -4,6 +4,7 @@
 import { PII_TYPES, ACTION_LABELS } from '../detect/types.js';
 import { LEGAL_BASES, PRESETS } from './presets.js';
 import { buildHwpx } from './hwpxWriter.js';
+import { describeRecheck } from './residue.js';
 
 export const HIDDEN_STATUS_LABELS = {
   handled: '자동 처리',
@@ -41,8 +42,8 @@ export function reportSections(summary) {
     .map((i) => [i.label, `${i.count}`, HIDDEN_STATUS_LABELS[i.status] || i.status]);
 
   const notes = [];
-  if (hygiene.residueHidden > 0) notes.push(`결과 파일 재검사에서 처리한 값이 본문 밖에 ${hygiene.residueHidden}곳 남은 것으로 확인되었습니다. 반출 전 확인이 필요합니다.`);
-  else if (hygiene.checked) notes.push('결과 파일 재검사: 처리한 값이 본문 밖(속성·링크·캐시 등)에 남지 않았습니다.');
+  const recheck = describeRecheck(hygiene);
+  if (recheck) notes.push(recheck.text);
   if (hygiene.sweptCount > 0) notes.push(`본문 밖 사본 ${hygiene.sweptCount}곳을 본문과 같은 문구로 바꿨습니다.`);
   if (summary.excludedCount > 0) notes.push(`처리에서 제외한 후보 ${summary.excludedCount}건은 결과 문서에 원문 그대로 남아 있습니다.`);
   if (summary.ai?.enabled && !summary.ai.completed) notes.push('AI 추가 탐지가 끝까지 완료되지 않았습니다. 미검사 구간은 사람이 직접 확인했습니다.');

@@ -2,7 +2,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
-import { findUncoveredOccurrences, countBodyResidue } from '../src/core/residue.js';
+import { findUncoveredOccurrences, countBodyResidue, describeRecheck } from '../src/core/residue.js';
 import { isCertain, certainCandidates } from '../src/core/triage.js';
 import {
   applyAllowList, denyListCandidates, buildOrgSettings, parseOrgSettings, normalizeList,
@@ -42,6 +42,36 @@ describe('처리 누락 점검 (residue)', () => {
 
   it('처리 후 본문에 남은 처리 값을 센다', () => {
     expect(countBodyResidue('[성명_001] 확인, 홍길동 남음', [{ originalText: '홍길동' }])).toBe(1);
+  });
+});
+
+describe('결과 파일 재검사 문구 (describeRecheck)', () => {
+  it('본문에만 남았으면 경고 하나로, 본문 밖이 깨끗하다는 말을 같은 문장에 담는다', () => {
+    const r = describeRecheck({ checked: true, residueHidden: 0, bodyResidue: 1 });
+    expect(r.level).toBe('warn');
+    expect(r.text).toContain('본문에 1곳 남아 있습니다');
+    expect(r.text).toContain('본문 밖(속성·링크·캐시 등)에는 남지 않았습니다');
+  });
+
+  it('어디에도 남지 않았을 때만 확인 문구를 낸다', () => {
+    const r = describeRecheck({ checked: true, residueHidden: 0, bodyResidue: 0 });
+    expect(r.level).toBe('ok');
+    expect(r.text).toContain('본문과 본문 밖');
+    expect(r.text).not.toContain('남아 있습니다');
+  });
+
+  it('본문 밖에 남았으면 위치를 밝히고, 깨끗하다는 말은 하지 않는다', () => {
+    const r = describeRecheck({ checked: true, residueHidden: 2, residueParts: [{ path: 'docProps/core.xml' }], bodyResidue: 0 });
+    expect(r.level).toBe('warn');
+    expect(r.text).toContain('본문 밖(docProps/core.xml)에 2곳');
+    expect(r.text).not.toContain('남지 않았습니다');
+  });
+
+  it('숨은 정보 검사를 하지 않는 형식(TXT 등)은 본문만 말하고, 남은 것이 없으면 알리지 않는다', () => {
+    expect(describeRecheck({ checked: false, bodyResidue: 0 })).toBeNull();
+    const r = describeRecheck({ checked: false, bodyResidue: 3 });
+    expect(r.text).toContain('본문에 3곳');
+    expect(r.text).not.toContain('본문 밖');
   });
 });
 
@@ -119,7 +149,11 @@ describe('보고서', () => {
   it('사유·숨은 정보·제외 건수를 참고 사항에 담는다', () => {
     const s = reportSections(summary);
     expect(s.rows.find((r) => r[0] === '가림 사유')[1]).toContain('제9조제1항제6호');
-    expect(s.notes.join('\n')).toMatch(/본문 밖.*남지 않았습니다/);
+    expect(s.notes.join('\n')).toMatch(/본문과 본문 밖.*남지 않았습니다/);
+    // 본문에 남은 자리가 있으면 보고서도 '남지 않았다'만 적지 않는다
+    const left = reportSections({ ...summary, hygiene: { ...summary.hygiene, bodyResidue: 1 } }).notes.join('\n');
+    expect(left).toContain('본문에 1곳 남아 있습니다');
+    expect(left).not.toMatch(/어디에도 남지 않았습니다/);
     expect(s.notes.join('\n')).toMatch(/제외한 후보 2건/);
     expect(s.notes.join('\n')).toMatch(/그림·포함 개체/);
     expect(buildReportPrintHtml(summary)).toContain('<h1>개인정보 비식별 처리 내역</h1>');

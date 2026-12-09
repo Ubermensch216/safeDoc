@@ -11,7 +11,7 @@ import { parseDocument, analyze, buildResult } from './core/analyzer.js';
 import { applyToText } from './core/deidentify.js';
 import { buildMappingTable, mappingTableToBlob } from './core/mappingTable.js';
 import { buildSummary, summaryToBlob } from './core/summary.js';
-import { findUncoveredOccurrences, countBodyResidue } from './core/residue.js';
+import { findUncoveredOccurrences, countBodyResidue, describeRecheck } from './core/residue.js';
 import { applyAllowList, denyListCandidates, resetDenySeq } from './core/orgLists.js';
 import { PRESETS, DEFAULT_PRESET, LEGAL_BASES, presetPolicies } from './core/presets.js';
 import { buildReportHwpx, buildReportPrintHtml, HIDDEN_STATUS_LABELS } from './core/reportDoc.js';
@@ -508,23 +508,17 @@ async function executeDeidentify() {
       warnBox.hidden = true;
     }
 
-    // 결과 파일 재검사 (보고서 P0)
+    // 결과 파일 재검사 (보고서 P0) — 본문과 본문 밖을 한 알림으로 (둘을 따로 띄우면 모순처럼 읽힌다)
     const residueBox = $('#residue-warning');
     const okBox = $('#hygiene-ok');
-    residueBox.hidden = hygiene.residueHidden === 0 && hygiene.bodyResidue === 0;
-    if (!residueBox.hidden) {
-      const parts = [];
-      if (hygiene.residueHidden) parts.push(`본문 밖(${hygiene.residueParts.map((p) => escapeHtml(p.path)).join(', ')})에 ${hygiene.residueHidden}곳`);
-      if (hygiene.bodyResidue) parts.push(`본문에 ${hygiene.bodyResidue}곳(제외한 자리 포함)`);
-      residueBox.innerHTML = `⚠ <strong>결과 파일 재검사:</strong> 처리한 값이 ${parts.join(', ')} 남아 있습니다. 반출 전에 확인하십시오.`;
-    }
-    okBox.hidden = !(hygiene.checked && hygiene.residueHidden === 0);
-    if (!okBox.hidden) {
-      const handled = hygiene.items.filter((i) => i.status !== 'manual' && i.count > 0).map((i) => i.label);
-      okBox.textContent = `✓ 결과 파일을 다시 검사했습니다. 처리한 값이 본문 밖(속성·링크·캐시 등)에 남지 않았습니다.`
-        + (handled.length ? ` 정리한 숨은 정보: ${handled.join(', ')}.` : '')
-        + (hygiene.sweptCount ? ` 본문 밖 사본 ${hygiene.sweptCount}곳을 함께 바꿨습니다.` : '');
-    }
+    const recheck = describeRecheck(hygiene);
+    const handled = hygiene.items.filter((i) => i.status !== 'manual' && i.count > 0).map((i) => i.label);
+    const tidied = (handled.length ? ` 정리한 숨은 정보: ${handled.join(', ')}.` : '')
+      + (hygiene.sweptCount ? ` 본문 밖 사본 ${hygiene.sweptCount}곳을 함께 바꿨습니다.` : '');
+    residueBox.hidden = recheck?.level !== 'warn';
+    okBox.hidden = recheck?.level !== 'ok';
+    if (recheck?.level === 'warn') residueBox.textContent = `⚠ ${recheck.text}${tidied}`;
+    if (recheck?.level === 'ok') okBox.textContent = `✓ ${recheck.text}${tidied}`;
 
     const beforeHtml = buildPreviewHtml(session.parsed.text, session.candidates.filter((c) => c.selected));
     const afterHtml = renderAfterHtml(afterText, applied);

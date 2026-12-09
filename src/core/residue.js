@@ -70,3 +70,28 @@ export function countBodyResidue(afterText, applied, { minLength = MIN_LENGTH } 
   for (const v of values) n += afterText.split(v).length - 1;
   return n;
 }
+
+/**
+ * 결과 파일 재검사 결과를 한 문장으로 만든다 (결과 화면 알림과 처리 내역 보고서가 같이 쓴다).
+ * 본문과 본문 밖을 한 문장에서 함께 말한다. 따로 띄우면 '본문에 남아 있다'와
+ * '본문 밖에 남지 않았다'가 나란히 떠서 서로 모순처럼 읽힌다.
+ * @param {{checked?: boolean, residueHidden?: number, residueParts?: {path: string}[], bodyResidue?: number}} hygiene
+ * @returns {{level: 'ok'|'warn', text: string}|null} 알릴 것이 없으면 null
+ */
+export function describeRecheck({ checked = false, residueHidden = 0, residueParts = [], bodyResidue = 0 } = {}) {
+  const left = [];
+  if (bodyResidue > 0) left.push(`본문에 ${bodyResidue}곳`);
+  if (residueHidden > 0) {
+    const where = residueParts.map((p) => p.path).join(', ');
+    left.push(`본문 밖${where ? `(${where})` : ''}에 ${residueHidden}곳`);
+  }
+  if (!left.length) {
+    if (!checked) return null;
+    return { level: 'ok', text: '결과 파일을 다시 검사했습니다. 처리한 값이 본문과 본문 밖(속성·링크·캐시 등) 어디에도 남지 않았습니다.' };
+  }
+  const sentences = [`결과 파일을 다시 검사했습니다. 처리한 값이 ${left.join(', ')} 남아 있습니다.`];
+  if (bodyResidue > 0) sentences.push('본문에 남은 자리는 검토에서 제외했거나 후보 목록에 없던 자리입니다.');
+  if (checked && residueHidden === 0) sentences.push('본문 밖(속성·링크·캐시 등)에는 남지 않았습니다.');
+  sentences.push('반출 전에 확인하십시오.');
+  return { level: 'warn', text: sentences.join(' ') };
+}
