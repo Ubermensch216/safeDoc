@@ -33,6 +33,10 @@ export function renderDocMeta(file, parsed) {
   const facts = [`${file.ext.toUpperCase()}`, `${(file.size / 1024).toFixed(1)}KB`];
   for (const [key, value] of Object.entries(parsed.meta || {})) {
     if (value === undefined || value === null || value === '') continue;
+    // 결과가 원본과 다르게 만들어지는 경우는 눈에 띄게 알린다
+    if (key === 'ocr' && value) { facts.push('스캔 문서 · 글자 인식 결과(원본 그림과 대조 필요)'); continue; }
+    if (key === 'textOnly' && value) { facts.push('구형 HWP · 결과는 글자만 담은 HWPX'); continue; }
+    if (key === 'hwpVersion') { facts.push('HWP ' + value); continue; }
     const label = META_LABELS[key];
     if (!label) continue;
     if (typeof value === 'boolean') facts.push(`${label} ${value ? '있음' : '없음'}`);

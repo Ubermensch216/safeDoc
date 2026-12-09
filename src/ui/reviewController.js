@@ -2,6 +2,8 @@
 
 import { PII_TYPES, ACTION_LABELS, CONFIDENCE_LEVELS } from '../detect/types.js';
 import { REVIEW_STATES, reviewCounts, setReviewState } from '../core/reviewState.js';
+import { certainCandidates } from '../core/triage.js';
+import { getContext } from '../detect/rules/helpers.js';
 import { $, $$, toast, showScreen, textOffsetIn, renderedOffsetToSource } from './dom.js';
 import { CandidateListView, renderInspectorHtml } from './candidateList.js';
 import { PreviewHighlighter, PREVIEW_CHAR_LIMIT } from './highlight.js';
@@ -121,6 +123,9 @@ export class ReviewController {
     $('#filter-count-pending').textContent = counts.pending;
     $('#filter-count-pending').classList.toggle('has-items', counts.pending > 0);
     $('#filter-count-ai').textContent = aiCount;
+    const certain = certainCandidates(candidates);
+    $('#filter-count-certain').textContent = certain.length;
+    this.#renderTriageBar(certain);
     $('#filter-count-disputed').textContent = disputedCount;
     $('#filter-count-exclude').textContent = counts.exclude;
     $('#filter-count-manual').textContent = manualCount;
@@ -228,11 +233,13 @@ export class ReviewController {
     }
     const state = JSON.parse(snapshot);
     // 진행 중인 AI 탐지가 같은 배열에 후보를 추가하므로 배열 자체는 유지한다
-    this.session.candidates.splice(0, this.session.candidates.length, ...state.candidates);
+    this.session.candidates.splice(0, this.session.candidates.length, ...mergeUndoSnapshot(this.session.candidates, state.candidates));
     this.session.manuallyAddedCount = state.manuallyAddedCount;
     this.manualSeq = state.manualSeq;
     this.sync({ resort: true });
     this.highlighter.renderNow(this.session.parsed.text, this.session.candidates);
+    // 되돌린 뒤에도 바로 키보드로 이어서 판단할 수 있게 한다
+    if (!this.listView.cursorId) this.selectFirst();
   }
 
   // 판단 후 표와 문서 강조를 함께 갱신한다
@@ -405,12 +412,14 @@ export class ReviewController {
         c.type = e.target.value;
         c.action = null;
         c.userModified = true;
+        c.userEdited = true;
         this.sync();
       } else if (e.target.classList.contains('c-action')) {
         // 개별 처리방식 (FR-407)
         this.#pushHistory();
         c.action = e.target.value;
         c.userModified = true;
+        c.userEdited = true;
         this.sync();
       }
     });
@@ -462,6 +471,7 @@ export class ReviewController {
       this.#applyToMany(targets, (c) => {
         c.action = value;
         c.userModified = true;
+        c.userEdited = true;
       });
       toast(`${targets.length}건의 처리방식을 ${ACTION_LABELS[value]}(으)로 변경했습니다.`);
     });
@@ -524,6 +534,26 @@ export class ReviewController {
 
   #bindActionButtons() {
     $('#btn-undo').addEventListener('click', () => this.#undo());
+    $('#btn-triage-view').addEventListener('click', () => {
+      this.activeFilter.type = null;
+      $('#type-filter').value = '';
+      this.#setStatusFilter('certain');
+    });
+    $('#btn-triage-confirm').addEventListener('click', () => {
+      const targets = certainCandidates(this.session.candidates);
+      if (targets.length === 0) return;
+      const byType = {};
+      for (const c of targets) byType[c.type] = (byType[c.type] || 0) + 1;
+      const lines = Object.entries(byType).map(([t, n]) => `· ${PII_TYPES[t]?.label || t} ${n}건`).join('\n');
+      if (!window.confirm(`형식이 확실한 후보 ${targets.length}건을 모두 처리 대상으로 지정합니다.\n\n${lines}\n\n처리 내역에 '묶음 확인'으로 기록됩니다. 계속하시겠습니까?`)) return;
+      this.#applyToMany(targets, (c) => {
+        setReviewState(c, REVIEW_STATES.PROCESS);
+        c.bulkConfirmed = true;
+      });
+      if (this.activeFilter.status === 'certain') this.#setStatusFilter('pending');
+      if (!this.listView.cursorId) this.selectFirst();
+      toast(`${targets.length}건을 묶음 확인으로 처리 대상에 넣었습니다. 남은 항목을 검토해 주십시오.`);
+    });
     $('#btn-to-confirm').addEventListener('click', () => {
       const counts = reviewCounts(this.session.candidates);
       if (counts.pending > 0) {
@@ -598,10 +628,55 @@ export class ReviewController {
         this.#pushHistory();
         current.action = actions[Number(key) - 1];
         current.userModified = true;
+        current.userEdited = true;
         this.sync();
         toast(`${ACTION_LABELS[current.action]}(으)로 변경했습니다.`);
       }
     });
+  }
+
+  #renderTriageBar(certain) {
+    const bar = $('#triage-bar');
+    bar.hidden = certain.length === 0;
+    if (certain.length) $('#triage-text').textContent = `확실한 항목 ${certain.length}건을 한 번에 처리할 수 있습니다.`;
+  }
+
+  /**
+   * 처리 확인 화면의 누락 점검에서 찾은 자리를 미확인 후보로 올린다.
+   * @param {Array<{start,end,value,type}>} found
+   */
+  addFoundOccurrences(found, method = 'RESIDUE') {
+    if (!found.length) return 0;
+    this.#pushHistory();
+    const text = this.session.parsed.text;
+    let added = 0;
+    for (const f of found) {
+      if (this.session.candidates.some((c) => f.start < c.end && c.start < f.end)) continue;
+      this.manualSeq += 1;
+      const c = {
+        id: `pii-res-${String(this.manualSeq).padStart(5, '0')}`,
+        documentPart: 'body',
+        start: f.start,
+        end: f.end,
+        originalText: text.slice(f.start, f.end),
+        type: f.type,
+        confidence: 1,
+        detectionMethod: method,
+        context: getContext(text, f.start, f.end),
+        action: null,
+        replacementText: null,
+      };
+      setReviewState(c, REVIEW_STATES.PENDING, { userModified: false });
+      this.session.candidates.push(c);
+      added += 1;
+    }
+    this.session.candidates.sort((a, b) => a.start - b.start);
+    this.activeFilter.type = null;
+    $('#type-filter').value = '';
+    this.#setStatusFilter('pending');
+    this.highlighter.renderNow(text, this.session.candidates);
+    this.selectFirst();
+    return added;
   }
 
   #addManualCandidate(start, end, type, method = 'MANUAL') {
@@ -622,6 +697,7 @@ export class ReviewController {
       action: null,
       replacementText: null,
       userModified: true,
+      userEdited: true,
     });
     this.session.manuallyAddedCount += 1;
     return true;
@@ -637,4 +713,34 @@ export class ReviewController {
     }
     return added;
   }
+}
+
+// 사람이 한 판단만 되돌리고 그사이 AI가 한 일(새 후보·범위 확장·오탐 의심 표시)은 유지한다.
+// - 스냅샷에 있던 후보: 사람의 판단 필드만 스냅샷 값으로 되돌린다
+//   (단, 그 뒤 AI가 범위를 넓혀 미확인으로 돌린 후보는 넓은 범위에 대한 판단이 없으므로 그대로 둔다)
+// - 스냅샷 뒤에 생긴 후보: AI가 만든 것만 남기고, 사람이 추가한 것은 되돌린다
+// - 스냅샷에만 있던 후보: 다시 넣는다
+const USER_FIELDS = ['reviewState', 'selected', 'action', 'type', 'userModified', 'userEdited', 'bulkConfirmed', 'replacementText'];
+
+export function mergeUndoSnapshot(current, snapshot) {
+  const snap = new Map(snapshot.map((c) => [c.id, c]));
+  const seen = new Set();
+  const out = [];
+  for (const c of current) {
+    const old = snap.get(c.id);
+    if (old) {
+      seen.add(c.id);
+      if (!(c.aiReopened && !old.aiReopened)) {
+        for (const f of USER_FIELDS) {
+          if (f in old) c[f] = old[f];
+          else delete c[f];
+        }
+      }
+      out.push(c);
+    } else if (c.aiOnly || c.detectionMethod === 'AI') {
+      out.push(c);
+    }
+  }
+  for (const old of snapshot) if (!seen.has(old.id)) out.push(old);
+  return out.sort((a, b) => a.start - b.start);
 }

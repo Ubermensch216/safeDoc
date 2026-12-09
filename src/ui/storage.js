@@ -5,9 +5,56 @@ import { DEFAULT_ENDPOINT, DEFAULT_MODEL } from '../ai/ollamaClient.js';
 
 const POLICY_STORAGE_KEY = 'safedoc-type-policies';
 const AI_STORAGE_KEY = 'safedoc-ai-settings';
+const RULES_STORAGE_KEY = 'safedoc-user-rules';
+const LISTS_STORAGE_KEY = 'safedoc-org-lists';
+const PRESET_STORAGE_KEY = 'safedoc-preset';
+
+function readJson(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function writeJson(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 저장 실패는 무시 */ }
+}
+
+// 사용자 규칙은 이름과 정규식만 저장한다 (문서 내용은 저장하지 않는다)
+export function loadStoredRules() {
+  const rules = readJson(RULES_STORAGE_KEY, []);
+  if (!Array.isArray(rules)) return [];
+  return rules.filter((r) => {
+    if (!r || typeof r.name !== 'string' || typeof r.pattern !== 'string') return false;
+    try { new RegExp(r.pattern, 'g'); return true; } catch { return false; }
+  }).map(({ name, pattern }) => ({ name, pattern, type: 'CUSTOM' }));
+}
+export function saveStoredRules(rules) {
+  writeJson(RULES_STORAGE_KEY, rules.map(({ name, pattern }) => ({ name, pattern })));
+}
+
+// 허용·거부 목록 — 사용자가 직접 적은 값만 저장한다
+export function loadStoredLists() {
+  const lists = readJson(LISTS_STORAGE_KEY, {});
+  return {
+    allowList: Array.isArray(lists.allowList) ? lists.allowList.map(String) : [],
+    denyList: Array.isArray(lists.denyList) ? lists.denyList.map(String) : [],
+  };
+}
+export function saveStoredLists(lists) {
+  writeJson(LISTS_STORAGE_KEY, { allowList: lists.allowList, denyList: lists.denyList });
+}
+
+export function loadStoredPreset() {
+  return readJson(PRESET_STORAGE_KEY, null);
+}
+export function saveStoredPreset(key) {
+  writeJson(PRESET_STORAGE_KEY, key);
+}
 
 export function defaultAiSettings() {
-  return { enabled: true, endpoint: DEFAULT_ENDPOINT, model: DEFAULT_MODEL };
+  return { enabled: true, backend: 'ollama', endpoint: DEFAULT_ENDPOINT, model: DEFAULT_MODEL };
 }
 
 export function loadStoredPolicies(typePolicies) {
@@ -25,6 +72,14 @@ export function saveStoredPolicies(typePolicies) {
   try {
     localStorage.setItem(POLICY_STORAGE_KEY, JSON.stringify(typePolicies));
   } catch { /* 저장 실패는 무시 */ }
+}
+
+// 한 유형의 기본 처리방식만 저장값에 반영한다
+export function saveStoredPolicy(type, action) {
+  if (!ACTION_LABELS[action]) return;
+  const saved = readJson(POLICY_STORAGE_KEY, {});
+  saved[type] = action;
+  writeJson(POLICY_STORAGE_KEY, saved);
 }
 
 export function loadStoredAiSettings() {
@@ -47,5 +102,8 @@ export function clearStoredSettings() {
   try {
     localStorage.removeItem(POLICY_STORAGE_KEY);
     localStorage.removeItem(AI_STORAGE_KEY);
+    localStorage.removeItem(RULES_STORAGE_KEY);
+    localStorage.removeItem(LISTS_STORAGE_KEY);
+    localStorage.removeItem(PRESET_STORAGE_KEY);
   } catch { /* 무시 */ }
 }

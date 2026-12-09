@@ -7,6 +7,10 @@ import {
   joinSegments, applyToSegments, spliceXml, decodeXmlEntities,
 } from './zipUtils.js';
 import { AppError } from '../core/errors.js';
+import {
+  acceptDocxRevisions, inspectHiddenData, sanitizeEntries,
+  sweepTargets, sweepResidualValues, scanHiddenResidue,
+} from './docHygiene.js';
 
 // 형식별 구성
 const FORMAT_CONFIGS = {
@@ -14,7 +18,9 @@ const FORMAT_CONFIGS = {
     // 공유 문자열 + 시트 인라인 문자열 (숨김 시트 포함 전체 시트 분석)
     requiredEntry: 'xl/workbook.xml',
     targetFiles: (names) => names.filter(
-      (n) => n === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/.test(n) || /^xl\/comments\d*\.xml$/.test(n),
+      (n) => n === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/.test(n) || /^xl\/comments\d*\.xml$/.test(n)
+        // 도형·텍스트 상자와 스레드 메모도 사람이 쓴 글자다 (본문과 함께 검사)
+        || /^xl\/drawings\/drawing\d+\.xml$/.test(n) || /^xl\/threadedComments\/threadedComment\d+\.xml$/.test(n),
     ),
     // <t> (sharedStrings/inlineStr/comments 공통), 셀 단위이므로 문단 구분 없이 항상 줄바꿈
     segmentSpec: { openTag: '<t(?:\\s[^>]*)?>', closeTag: '</t>', paragraphClose: null },
@@ -46,7 +52,8 @@ const FORMAT_CONFIGS = {
   hwpx: {
     requiredEntry: null, // section 파일 존재로 검증
     targetFiles: (names) => names.filter(
-      (n) => /^Contents\/section\d+\.xml$/.test(n) || /^Contents\/header\.xml$/.test(n),
+      (n) => /^Contents\/section\d+\.xml$/.test(n) || /^Contents\/header\.xml$/.test(n)
+        || /^Contents\/masterpage\d+\.xml$/.test(n),
     ),
     // 본문 텍스트 노드 <hp:t>, 문단 </hp:p> (기술명세서 Ⅳ-6)
     segmentSpec: { openTag: '<hp:t(?:\\s[^>]*)?>', closeTag: '</hp:t>', paragraphClose: '</hp:p>' },
@@ -75,19 +82,16 @@ export function parseZipDocument(buffer, format) {
 
   // 대상 XML에서 텍스트 세그먼트 추출
   const files = [];
+  let revisions = 0;
   for (const path of targets.sort()) {
-    const xml = strFromU8(entries[path]);
-    let segments;
-    if (format === 'xlsx' && /^xl\/worksheets\/sheet\d+\.xml$/.test(path)) {
-      segments = extractXlsxSegments(xml);
-    } else if (format === 'xlsx' && path === 'xl/sharedStrings.xml') {
-      // 동일 <si> 안의 서식 분리 런(<r><t>)은 결합하고 <si> 경계에서만 줄바꿈한다
-      segments = extractSegments(xml, {
-        openTag: '<t(?:\\s[^>]*)?>', closeTag: '</t>', paragraphClose: '</si>',
-      });
-    } else {
-      segments = extractSegments(xml, config.segmentSpec);
+    let xml = strFromU8(entries[path]);
+    if (format === 'docx') {
+      // 변경 추적을 수락한 상태로 분석한다. 삭제된 글자는 화면에도 결과에도 남지 않는다.
+      const accepted = acceptDocxRevisions(xml);
+      xml = accepted.xml;
+      revisions += accepted.count;
     }
+    const segments = extractFor(format, path, xml);
     if (segments.length > 0) segments[0].fileBoundary = true;
     files.push({ path, xml, segments });
   }
@@ -107,7 +111,32 @@ export function parseZipDocument(buffer, format) {
     xlsxTables,
     mime: config.mime,
     meta: { ...config.meta(entries), charCount: text.length },
+    // 숨은 정보 점검표 (처리 확인 화면의 '문서 검사')
+    hiddenItems: inspectHiddenData(format, entries, { revisions }),
   };
+}
+
+// 경로별 텍스트 세그먼트 추출 규칙 — 분석과 결과 재검사가 같은 규칙을 쓴다
+function extractFor(format, path, xml) {
+  if (format === 'xlsx') {
+    if (/^xl\/worksheets\/sheet\d+\.xml$/.test(path)) return extractXlsxSegments(xml);
+    if (path === 'xl/sharedStrings.xml') {
+      // 동일 <si> 안의 서식 분리 런(<r><t>)은 결합하고 <si> 경계에서만 줄바꿈한다
+      return extractSegments(xml, { openTag: '<t(?:\\s[^>]*)?>', closeTag: '</t>', paragraphClose: '</si>' });
+    }
+    if (/^xl\/drawings\//.test(path)) {
+      return extractSegments(xml, { openTag: '<a:t(?:\\s[^>]*)?>', closeTag: '</a:t>', paragraphClose: '</a:p>' });
+    }
+    if (/^xl\/threadedComments\//.test(path)) {
+      return extractSegments(xml, { openTag: '<text(?:\\s[^>]*)?>', closeTag: '</text>', paragraphClose: null });
+    }
+  }
+  return extractSegments(xml, FORMAT_CONFIGS[format].segmentSpec);
+}
+
+// 세그먼트 파일의 본문 글자 구간 — 잔여 원문 일괄 치환과 재검사에서 건드리지 않는 범위
+function protectedRanges(format, path, xml) {
+  return extractFor(format, path, xml).map((seg) => [seg.rawStart, seg.rawEnd]);
 }
 
 // A → 0, B → 1, ..., AA → 26
@@ -295,20 +324,44 @@ function sanitizeHwpxAuthorInfo(entries) {
 }
 
 // 적용 내역을 XML에 반영하여 결과 ZIP 생성
+// 결과 위생 기록(잔여 원문 치환 횟수, 재검사 결과)은 parsed.buildReport에 남긴다.
 export function buildZipResult(parsed, applied) {
   applyToSegments(parsed.files, applied);
   const newEntries = {};
   for (const [name, data] of Object.entries(parsed.entries)) {
     newEntries[name] = data;
   }
+  for (const file of parsed.files) {
+    newEntries[file.path] = strToU8(spliceXml(file.xml, file.segments));
+  }
   if (parsed.format === 'hwpx') {
     sanitizeHwpxPreview(newEntries);
     sanitizeHwpxAuthorInfo(newEntries);
   }
-  for (const file of parsed.files) {
-    const newXml = spliceXml(file.xml, file.segments);
-    newEntries[file.path] = strToU8(newXml);
-  }
+  // 작성자·수정자·미리보기 그림 정리. 메모처럼 본문과 같은 파일에 있는 작성자도 지우도록 본문 치환 뒤에 한다.
+  sanitizeEntries(parsed.format, newEntries);
+
+  const segmentFiles = parsed.files.map((file) => {
+    const xml = strFromU8(newEntries[file.path]);
+    return { path: file.path, xml, protectedRanges: protectedRanges(parsed.format, file.path, xml) };
+  });
+
+  // 처리한 값이 본문 밖(필드 명령·링크 주소·캐시·시트 이름 등)에 남아 있으면 같은 문구로 바꾼다
+  const targets = sweepTargets(applied);
+  const sweepReport = sweepResidualValues(parsed.format, newEntries, segmentFiles, targets);
+
+  // 결과 재검사: 바꾼 뒤의 항목을 다시 읽어 처리한 값이 본문 밖에 남았는지 센다
+  const afterFiles = parsed.files.map((file) => {
+    const xml = strFromU8(newEntries[file.path]);
+    return { path: file.path, xml, protectedRanges: protectedRanges(parsed.format, file.path, xml) };
+  });
+  const residue = scanHiddenResidue(newEntries, afterFiles, targets.map((t) => t.value));
+  parsed.buildReport = {
+    sweptCount: Object.values(sweepReport).reduce((a, b) => a + b, 0),
+    sweptParts: Object.keys(sweepReport),
+    residue,
+  };
+
   try {
     const zipOptions = parsed.format === 'hwpx'
       ? { store: ['mimetype'], first: ['mimetype'] }

@@ -4,8 +4,26 @@
     {
       "name": "safedoc-dev",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev"],
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
       "port": 5173
+    },
+    {
+      "name": "safedoc-serve",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "deploy/serve.ps1",
+        "-Port",
+        "8091",
+        "-NoBrowser"
+      ],
+      "port": 8091
     }
   ]
 }

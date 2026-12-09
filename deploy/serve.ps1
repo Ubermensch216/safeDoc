@@ -175,10 +175,26 @@ if (-not $NoBrowser) {
 }
 
 # ---------- 4. 서빙 루프 ----------
-# 단일 HTML이므로 모든 GET 경로에 같은 문서를 돌려준다.
+# 화면은 단일 HTML이다. 그 밖에는 설치형 웹앱(PWA) 파일과 글자 인식 엔진만 정해진 목록에서 내준다.
+# 목록에 없는 경로는 모두 같은 문서를 돌려준다(폴더의 다른 파일을 노출하지 않는다).
 # 파일이 변경되면 자동으로 다시 읽는다(개발 중 재빌드 대응).
 $cachedBytes = $null
 $cachedStamp = $null
+$webRoot = Split-Path $indexPath -Parent
+$staticTypes = @{
+    '/manifest.webmanifest'               = 'application/manifest+json'
+    '/sw.js'                              = 'text/javascript; charset=utf-8'
+    '/icons/safedoc-192.png'              = 'image/png'
+    '/icons/safedoc-512.png'              = 'image/png'
+    '/ocr/worker.min.js'                  = 'text/javascript; charset=utf-8'
+    '/ocr/tesseract-core-lstm.wasm.js'    = 'text/javascript; charset=utf-8'
+    '/ocr/tesseract-core-simd-lstm.wasm.js' = 'text/javascript; charset=utf-8'
+    '/ocr/kor.traineddata.gz'             = 'application/octet-stream'
+    '/ocr/eng.traineddata.gz'             = 'application/octet-stream'
+    '/pdfjs/jbig2.wasm'                   = 'application/wasm'
+    '/pdfjs/openjpeg.wasm'                = 'application/wasm'
+    '/pdfjs/qcms_bg.wasm'                 = 'application/wasm'
+}
 
 try {
     while ($listener.IsListening) {
@@ -196,6 +212,26 @@ try {
             # 브라우저 기본 요청은 문서를 통째로 돌려주지 않는다
             if ($req.Url.AbsolutePath -eq '/favicon.ico') {
                 $res.StatusCode = 204
+                $res.Close()
+                continue
+            }
+
+            $reqPath = $req.Url.AbsolutePath
+            if ($staticTypes.ContainsKey($reqPath)) {
+                $staticFile = Join-Path $webRoot ($reqPath.TrimStart('/') -replace '/', '\')
+                if (Test-Path -LiteralPath $staticFile -PathType Leaf) {
+                    $bytes = [System.IO.File]::ReadAllBytes($staticFile)
+                    $res.StatusCode = 200
+                    $res.ContentType = $staticTypes[$reqPath]
+                    $res.Headers['X-Content-Type-Options'] = 'nosniff'
+                    # 서비스 워커는 항상 새로 확인한다. 나머지는 프로그램 파일이라 보관해도 된다.
+                    $res.Headers['Cache-Control'] = $(if ($reqPath -eq '/sw.js') { 'no-cache' } else { 'max-age=86400' })
+                    $res.ContentLength64 = $bytes.Length
+                    if ($req.HttpMethod -eq 'GET') { $res.OutputStream.Write($bytes, 0, $bytes.Length) }
+                    $res.Close()
+                    continue
+                }
+                $res.StatusCode = 404
                 $res.Close()
                 continue
             }

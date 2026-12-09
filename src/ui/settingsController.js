@@ -3,16 +3,24 @@
 // - 관리 화면: 처리 정책, 사용자 정의 규칙 (원본 복원은 restoreController가 담당)
 
 import { PII_TYPES, ACTION_LABELS } from '../detect/types.js';
-import { checkAvailability, DEFAULT_ENDPOINT, DEFAULT_MODEL } from '../ai/ollamaClient.js';
+import { DEFAULT_ENDPOINT, DEFAULT_MODEL } from '../ai/ollamaClient.js';
+import { getBackend, AI_BACKENDS } from '../ai/backend.js';
 import { previewReplacement } from '../core/deidentify.js';
 import { $, $$, toast, escapeHtml } from './dom.js';
 import {
   defaultAiSettings,
   saveStoredPolicies,
+  saveStoredPolicy,
   loadStoredAiSettings,
   saveStoredAiSettings,
   clearStoredSettings,
+  loadStoredRules,
+  saveStoredRules,
+  loadStoredLists,
+  saveStoredLists,
 } from './storage.js';
+import { buildOrgSettings, parseOrgSettings, normalizeList } from '../core/orgLists.js';
+import { downloadBlob } from '../core/fileManager.js';
 
 // 처리방식의 결과를 미리 보여 주기 위한 가상 값
 const POLICY_SAMPLES = {
@@ -40,10 +48,19 @@ function policyExampleHtml(code, action) {
 
 export function createSettingsController({ session, onPoliciesChanged, onAiSettingsChanged }) {
   let aiSettings = loadStoredAiSettings();
-  let userRules = []; // 사용자 정의 탐지 규칙 (세션 한정, FR-803)
+  // 사용자 정의 탐지 규칙 — 이 PC에 저장된다 (보고서 P1: 매번 다시 입력하지 않게)
+  let userRules = loadStoredRules();
+  let lists = loadStoredLists();
+
+  const linesOf = (el) => normalizeList(el.value.split(/\r?\n/));
+  function syncListInputs() {
+    $('#allow-list').value = lists.allowList.join('\n');
+    $('#deny-list').value = lists.denyList.join('\n');
+  }
 
   function syncAiInputs() {
     $('#ai-enabled').checked = aiSettings.enabled;
+    $('#ai-backend').value = aiSettings.backend || 'ollama';
     $('#ai-endpoint').value = aiSettings.endpoint;
     $('#ai-model').value = aiSettings.model;
   }
@@ -116,6 +133,48 @@ export function createSettingsController({ session, onPoliciesChanged, onAiSetti
   function bind() {
     syncAiInputs();
     renderPolicyList();
+    renderRuleList();
+    syncListInputs();
+
+    $('#btn-save-lists').addEventListener('click', () => {
+      lists = { allowList: linesOf($('#allow-list')), denyList: linesOf($('#deny-list')) };
+      saveStoredLists(lists);
+      syncListInputs();
+      toast(`허용 ${lists.allowList.length}개 · 거부 ${lists.denyList.length}개를 저장했습니다. 다음 분석부터 적용됩니다.`);
+    });
+
+    $('#btn-export-org').addEventListener('click', () => {
+      const data = buildOrgSettings({ rules: userRules, ...lists, policies: session.typePolicies });
+      downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), 'safeDoc_공용설정.json');
+    });
+
+    $('#org-import-input').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      let parsed;
+      try {
+        parsed = parseOrgSettings(await file.text(), { validActions: ACTION_LABELS, validTypes: PII_TYPES });
+      } catch (err) {
+        toast(err.message, true);
+        return;
+      }
+      const summary = `규칙 ${parsed.rules.length}개, 허용 ${parsed.allowList.length}개, 거부 ${parsed.denyList.length}개, 처리 정책 ${Object.keys(parsed.policies).length}개`;
+      if (!window.confirm(`공용 설정을 가져옵니다: ${summary}.\n지금 이 PC의 규칙·목록은 가져온 내용으로 바뀝니다. 계속하시겠습니까?`)) return;
+      userRules = parsed.rules;
+      lists = { allowList: parsed.allowList, denyList: parsed.denyList };
+      Object.assign(session.typePolicies, parsed.policies);
+      saveStoredRules(userRules);
+      saveStoredLists(lists);
+      saveStoredPolicies(session.typePolicies);
+      renderRuleList();
+      renderPolicyList();
+      syncListInputs();
+      onPoliciesChanged();
+      toast(parsed.rejected.length
+        ? `가져왔습니다. 잘못된 규칙 ${parsed.rejected.length}개(${parsed.rejected.join(', ')})는 건너뛰었습니다.`
+        : `공용 설정을 가져왔습니다 (${summary}).`, parsed.rejected.length > 0);
+    });
     bindNavigation();
     bindPopover();
 
@@ -124,10 +183,19 @@ export function createSettingsController({ session, onPoliciesChanged, onAiSetti
       if (!type) return;
       session.typePolicies[type] = e.target.value;
       $(`[data-example="${type}"]`).innerHTML = policyExampleHtml(type, e.target.value);
-      saveStoredPolicies(session.typePolicies);
+      // 목적 프리셋이 바꿔 놓은 정책까지 저장하지 않도록, 바꾼 유형 하나만 저장값에 반영한다
+      saveStoredPolicy(type, e.target.value);
       onPoliciesChanged();
     });
 
+    $('#ai-backend').innerHTML = Object.entries(AI_BACKENDS)
+      .map(([k, label]) => `<option value="${k}">${escapeHtml(label)}</option>`).join('');
+    $('#ai-backend').value = aiSettings.backend || 'ollama';
+    $('#ai-backend').addEventListener('change', (e) => {
+      aiSettings.backend = e.target.value;
+      saveStoredAiSettings(aiSettings);
+      onAiSettingsChanged();
+    });
     $('#ai-enabled').addEventListener('change', (e) => {
       aiSettings.enabled = e.target.checked;
       saveStoredAiSettings(aiSettings);
@@ -148,13 +216,13 @@ export function createSettingsController({ session, onPoliciesChanged, onAiSetti
       const out = $('#ai-test-result');
       out.className = 'test-result';
       out.textContent = '확인 중…';
-      const result = await checkAvailability({ endpoint: aiSettings.endpoint, model: aiSettings.model });
+      const result = await getBackend(aiSettings.backend).checkAvailability(aiSettings);
       if (result.models?.length) {
         $('#ai-model-list').innerHTML = result.models.map((m) => `<option value="${escapeHtml(m)}"></option>`).join('');
       }
       if (result.available) {
         out.className = 'test-result ok';
-        out.textContent = `연결됨 — Ollama ${result.version} · ${aiSettings.model}`;
+        out.textContent = aiSettings.backend === 'chrome' ? '사용 가능 — 크롬 내장 AI' : `연결됨 — Ollama ${result.version} · ${aiSettings.model}`;
       } else {
         out.className = 'test-result bad';
         out.textContent = result.message || '연결할 수 없습니다.';
@@ -176,6 +244,7 @@ export function createSettingsController({ session, onPoliciesChanged, onAiSetti
         return;
       }
       userRules.push({ name, pattern, type: 'CUSTOM' });
+      saveStoredRules(userRules);
       renderRuleList();
       $('#rule-name').value = '';
       $('#rule-pattern').value = '';
@@ -185,16 +254,19 @@ export function createSettingsController({ session, onPoliciesChanged, onAiSetti
     $('#rule-list').addEventListener('click', (e) => {
       if (!e.target.classList.contains('rule-delete')) return;
       userRules.splice(Number(e.target.dataset.index), 1);
+      saveStoredRules(userRules);
       renderRuleList();
     });
 
     // 설정 초기화 (FR-804)
     $('#btn-reset-settings').addEventListener('click', () => {
-      if (!window.confirm('처리 정책, AI 연결 설정, 사용자 규칙을 모두 기본값으로 되돌립니다.\n계속하시겠습니까?')) return;
+      if (!window.confirm('처리 정책, AI 연결 설정, 사용자 규칙, 허용·거부 목록을 모두 기본값으로 되돌립니다.\n계속하시겠습니까?')) return;
       clearStoredSettings();
       session.typePolicies = session.defaultPolicies();
       aiSettings = defaultAiSettings();
       userRules = [];
+      lists = { allowList: [], denyList: [] };
+      syncListInputs();
       syncAiInputs();
       renderPolicyList();
       renderRuleList();
@@ -209,6 +281,7 @@ export function createSettingsController({ session, onPoliciesChanged, onAiSetti
     bind,
     getAiSettings: () => aiSettings,
     getUserRules: () => userRules,
+    getLists: () => lists,
     closePopover: () => setPopoverOpen(false),
   };
 }

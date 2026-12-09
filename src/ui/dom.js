@@ -39,24 +39,27 @@ export function announce(message) {
   setTimeout(() => { region.textContent = message; }, 50);
 }
 
-// 작업 단계 표시줄 (1 문서 준비 → 2 규칙 기반 탐지 → 3 AI 탐지 → 4 개인정보 검토 → 5 처리 확인 → 6 완료)
-export const WORKFLOW_STEPS = ['prepare', 'rules', 'ai', 'review', 'confirm', 'complete'];
-
-// AI를 쓰지 않았거나 중단·실패해 실제로 수행되지 않은 단계. 완료(✓)와 구분해 '–'로 표시한다.
-let skippedSteps = new Set();
+// 작업 단계 표시줄 — 사용자에게는 3단계만 보인다 (1 문서 열기 → 2 검토 → 3 저장).
+// 내부 단계(규칙 탐지·AI 탐지·처리 확인 등)는 화면 전환에 쓰이고, 표시줄에서는 묶어서 보인다.
+// AI 탐지는 별도 단계가 아니라 '검토' 단계 위의 진행 표시로 나타난다(기다리지 않고 검토 가능).
+export const WORKFLOW_STEPS = ['open', 'review', 'save'];
+export const STEP_GROUPS = {
+  prepare: 'open', rules: 'open', ai: 'review', review: 'review', confirm: 'save', complete: 'save',
+};
 
 /**
- * 현재 단계를 표시한다. skipped를 넘기면 건너뛴 단계 목록을 교체하고, 생략하면 이전 값을 유지한다.
+ * 현재 단계를 표시한다. 내부 단계 이름(prepare·rules·ai·review·confirm·complete)을 받는다.
+ * 두 번째 인자는 이전 6단계 호출과의 호환용이며 쓰지 않는다.
  */
-export function setWorkflowStep(step, { skipped } = {}) {
-  if (skipped) skippedSteps = new Set(skipped);
-  const current = WORKFLOW_STEPS.indexOf(step);
+export function setWorkflowStep(step) {
+  const group = STEP_GROUPS[step] || step;
+  // 완료 화면에서는 모든 단계를 끝난 것으로 표시한다
+  const current = step === 'complete' ? WORKFLOW_STEPS.length : WORKFLOW_STEPS.indexOf(group);
+  $('#workflow-steps')?.classList.toggle('ai-running', step === 'ai');
   $$('#workflow-steps .step').forEach((item, index) => {
-    const passed = index < current;
-    const isSkipped = passed && skippedSteps.has(item.dataset.step);
     item.classList.toggle('current', index === current);
-    item.classList.toggle('done', passed && !isSkipped);
-    item.classList.toggle('skipped', isSkipped);
+    item.classList.toggle('done', index < current);
+    item.classList.remove('skipped');
     if (index === current) item.setAttribute('aria-current', 'step');
     else item.removeAttribute('aria-current');
   });
@@ -72,14 +75,14 @@ export function showScreen(id) {
   const screenMeta = {
     'screen-main': { step: 'prepare', title: '새 비식별 작업' },
     'screen-analyze': { step: 'rules', title: '규칙 기반 탐지' },
-    'screen-review': { step: reviewStep, title: reviewStep === 'ai' ? 'AI 탐지' : '개인정보 검토' },
+    'screen-review': { step: reviewStep, title: '개인정보 검토' },
     'screen-confirm': { step: 'confirm', title: '처리 확인' },
     'screen-result': { step: 'complete', title: '완료' },
   };
   const meta = screenMeta[id];
   if (meta) {
     // 새 작업을 시작하면 이전 작업의 '건너뜀' 표시를 지운다
-    setWorkflowStep(meta.step, meta.step === 'prepare' ? { skipped: [] } : {});
+    setWorkflowStep(meta.step);
     const title = $('#page-title');
     if (title) title.textContent = meta.title;
   }

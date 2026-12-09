@@ -1,0 +1,30 @@
+{
+  "name": "safeDoc 개인정보 비식별화",
+  "short_name": "safeDoc",
+  "description": "문서 속 개인정보를 이 PC 안에서 찾아 가리는 프로그램",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f1f3f6",
+  "theme_color": "#0b2a5b",
+  "icons": [
+    { "src": "icons/safedoc-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/safedoc-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
+        "application/hwp+zip": [".hwpx"],
+        "application/x-hwp": [".hwp"],
+        "application/pdf": [".pdf"],
+        "text/csv": [".csv"],
+        "text/plain": [".txt"]
+      },
+      "launch_type": "multiple-clients"
+    }
+  ]
+}

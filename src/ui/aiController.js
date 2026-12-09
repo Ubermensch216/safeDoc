@@ -1,7 +1,7 @@
 // AI 상태 표시 및 백그라운드 탐지 패스 제어 (계획 C-7)
 
 import { ensureReviewStates } from '../core/reviewState.js';
-import { checkAvailability } from '../ai/ollamaClient.js';
+import { getBackend } from '../ai/backend.js';
 import {
   runAiDetection, createAiStats, estimateChunks, describeIncomplete, describeUncovered, DEFAULT_MAX_CHUNKS,
 } from '../ai/aiDetect.js';
@@ -22,11 +22,11 @@ export class AiController {
     this.lifecycle = new AiRunLifecycle();
     this.stats = null;
     this.availability = { available: false, reason: 'unknown' };
-    // 3단계(AI 탐지) 진행 중 여부. 이 동안 검토 화면은 읽기 전용이다.
+    // AI 탐지 진행 중 여부. 이 동안에도 사람은 검토를 계속할 수 있다.
     this.phaseActive = false;
   }
 
-  // 3단계(AI 탐지) 시작: 단계 표시를 바꾸고 검토 화면을 읽기 전용으로 잠근다.
+  // AI 탐지 시작: 검토 단계 위에 진행 표시를 띄운다. 화면은 잠그지 않는다.
   #enterPhase() {
     this.phaseActive = true;
     const screen = $('#screen-review');
@@ -36,13 +36,11 @@ export class AiController {
     statusBox.setAttribute('aria-busy', 'true');
     $('#ai-progress').style.width = '0%';
     $('#ai-status-text').textContent = 'AI 엔진 확인 중…';
-    this.onReadOnlyChange(true);
-    if (screen.classList.contains('active')) setWorkflowStep('ai', { skipped: [] });
+    if (screen.classList.contains('active')) setWorkflowStep('ai');
   }
 
-  // 3단계 종료: 검토 화면을 풀고 4단계(개인정보 검토)로 넘어간다.
-  // skipped=true면 AI가 끝까지 수행되지 않았음(중단·사용 불가·오류)을 3단계에 '–'로 표시한다.
-  #exitPhase({ skipped }) {
+  // AI 탐지 종료: 진행 표시를 거둔다. 끝까지 수행되지 않았는지(skipped)는 배지·처리 기록에 남는다.
+  #exitPhase({ skipped }) { // eslint-disable-line no-unused-vars
     if (!this.phaseActive) return;
     this.phaseActive = false;
     const screen = $('#screen-review');
@@ -50,9 +48,8 @@ export class AiController {
     const statusBox = $('#ai-status');
     statusBox.hidden = true;
     statusBox.setAttribute('aria-busy', 'false');
-    this.onReadOnlyChange(false);
     if (screen.classList.contains('active')) {
-      setWorkflowStep('review', { skipped: skipped ? ['ai'] : [] });
+      setWorkflowStep('review');
       const title = $('#page-title');
       if (title) title.textContent = '개인정보 검토';
     }
@@ -79,8 +76,9 @@ export class AiController {
 
   async refreshAvailability() {
     const settings = this.getSettings();
-    // https로 열린 경우(GitHub Pages 등)에는 로컬 엔진에 접근할 수 없다
-    if (location.protocol === 'https:') {
+    const backend = getBackend(settings.backend);
+    // https로 열린 경우(GitHub Pages 등)에는 로컬 엔진(Ollama)에 접근할 수 없다. 크롬 내장 AI는 된다.
+    if (backend.needsLocalHttp && location.protocol === 'https:') {
       this.availability = { available: false, reason: 'protocol', message: '웹에서 열람 중이라 로컬 AI를 사용할 수 없습니다.' };
       this.setBadge('off', 'AI 사용 불가 (웹 열람)');
       return;
@@ -92,8 +90,8 @@ export class AiController {
     }
 
     this.setBadge('busy', 'AI 확인 중…');
-    this.availability = await checkAvailability({ endpoint: settings.endpoint, model: settings.model });
-    if (this.availability.available) this.setBadge('on', `AI 준비됨 · ${settings.model}`);
+    this.availability = await backend.checkAvailability(settings);
+    if (this.availability.available) this.setBadge('on', `AI 준비됨 · ${backend.label(settings)}`);
     else if (this.availability.reason === 'model') this.setBadge('off', '모델 없음');
     else this.setBadge('off', 'AI 엔진 꺼짐');
   }
@@ -115,7 +113,7 @@ export class AiController {
     const settings = this.getSettings();
     if (!settings.enabled) {
       // AI를 쓰지 않으면 3단계를 건너뛰고 바로 검토를 시작한다
-      if ($('#screen-review').classList.contains('active')) setWorkflowStep('review', { skipped: ['ai'] });
+      if ($('#screen-review').classList.contains('active')) setWorkflowStep('review');
       return Promise.resolve(null);
     }
     const parsed = this.session.parsed;
@@ -173,22 +171,28 @@ export class AiController {
     this.#updateProgress(0, Math.min(chunkCount, DEFAULT_MAX_CHUNKS), 0);
 
     try {
+      const backend = getBackend(settings.backend);
       const completedStats = await runAiDetection(parsed, candidates, {
         endpoint: settings.endpoint,
-        model: settings.model,
+        model: backend.kind === 'chrome' ? 'chrome-built-in' : settings.model,
+        backend,
         signal: controller.signal,
-        onChunkMerged: ({ index, total, added, stats }) => {
+        onChunkMerged: ({ index, total, added, reopened = [], stats }) => {
           if (!this.lifecycle.isCurrent(run) || this.session.parsed !== parsed) return;
           this.#updateProgress(index + 1, total, stats.addedCount);
           ensureReviewStates(added);
           this.onSyncReview();
           this.onSchedulePreview(parsed.text, candidates);
 
+          // 사람이 이미 판단한 후보의 범위를 AI가 넓혔으면 다시 물어야 한다
+          if (reopened.length > 0) {
+            toast(`AI가 범위를 넓힌 후보 ${reopened.length}건을 다시 미확인으로 돌렸습니다. 넓어진 범위로 다시 판단해 주십시오.`);
+          }
           // 검토를 마쳤다고 체크한 뒤에 새 후보가 나타나면 확인을 다시 받는다
-          if (added.length > 0 && $('#final-confirm').checked) {
+          if ((added.length > 0 || reopened.length > 0) && $('#final-confirm').checked) {
             $('#final-confirm').checked = false;
             $('#btn-execute').disabled = true;
-            toast(`AI가 개인정보 후보 ${added.length}건을 새로 찾았습니다. 다시 확인해 주십시오.`);
+            toast(`AI가 개인정보 후보 ${added.length + reopened.length}건을 새로 찾거나 넓혔습니다. 다시 확인해 주십시오.`);
           }
         },
       });

@@ -8,6 +8,7 @@ import { PII_TYPES, ACTION_LABELS, confidenceLabel, CONFIDENCE_LEVELS } from '..
 import { previewReplacement } from '../core/deidentify.js';
 import { escapeHtml } from './dom.js';
 import { REVIEW_STATES, REVIEW_STATE_LABELS } from '../core/reviewState.js';
+import { isCertain } from '../core/triage.js';
 
 const METHOD_LABELS = {
   REGEX: '정규식',
@@ -17,6 +18,9 @@ const METHOD_LABELS = {
   USER_RULE: '사용자 규칙',
   MANUAL: '수동 추가',
   SEARCH: '검색 지정',
+  DENY_LIST: '거부 목록',
+  CARRY: '이전 문서',
+  RESIDUE: '누락 점검',
   AI: 'AI',
 };
 
@@ -152,6 +156,7 @@ export class CandidateListView {
     const { type, status } = this.filter;
     if (type && c.type !== type) return false;
     if (status === 'pending' && c.reviewState !== REVIEW_STATES.PENDING) return false;
+    if (status === 'certain' && !isCertain(c)) return false;
     if (status === 'ai' && !c.aiOnly) return false;
     if (status === 'disputed' && !c.aiDisputed) return false;
     if (status === 'exclude' && c.reviewState !== REVIEW_STATES.EXCLUDE) return false;

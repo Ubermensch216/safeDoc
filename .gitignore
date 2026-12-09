@@ -19,3 +19,10 @@ Thumbs.db
 
 # 로컬 전용 설정
 .claude/settings.local.json
+
+# 글자 인식 엔진 (npm run ocr:assets 로 node_modules에서 복사)
+public/ocr/
+
+# 데스크톱 셸 빌드 산출물
+desktop/target/
+public/pdfjs/

@@ -4,10 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy"
-    content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' blob:; style-src 'self' 'unsafe-inline'; connect-src http://localhost:11434 http://127.0.0.1:11434; img-src 'self' data: blob:; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';" />
+    content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' http://localhost:11434 http://127.0.0.1:11434 ipc: http://ipc.localhost; img-src 'self' data: blob:; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';" />
   <link rel="icon" type="image/png" data-brand-icon />
   <link rel="apple-touch-icon" data-brand-icon />
   <meta name="theme-color" content="#0b2a5b" />
+  <link rel="manifest" href="manifest.webmanifest" data-pwa />
   <meta name="application-name" content="safeDoc" />
   <title>개인정보 비식별화 프로그램</title>
 </head>
@@ -49,27 +50,27 @@
             <div class="ai-connection-summary"><span class="dot"></span><strong id="settings-ai-state">연결 상태 확인 전</strong><button id="btn-ai-test" class="btn small">연결 다시 확인</button></div>
             <span id="ai-test-result" class="test-result" role="status"></span>
             <label class="switch-row"><input type="checkbox" id="ai-enabled" checked /><span>AI 추가 탐지 사용</span></label>
+            <label class="field">AI 엔진 종류<select id="ai-backend"></select></label>
             <details class="advanced-settings"><summary>고급 설정</summary><div class="field-grid"><label class="field">엔진 주소<input type="text" id="ai-endpoint" spellcheck="false" /></label><label class="field">모델<input type="text" id="ai-model" list="ai-model-list" spellcheck="false" /><datalist id="ai-model-list"></datalist></label></div></details>
           </section>
           <footer class="popover-foot">
             <button id="btn-reset-settings" class="btn small">기본값 복원</button>
-            <p class="muted">처리 정책·AI 설정·사용자 규칙을 모두 되돌립니다.</p>
+            <p class="muted">처리 정책·AI 설정·사용자 규칙·허용/거부 목록을 모두 되돌립니다.</p>
           </footer>
         </div>
       </div>
     </header>
+
+    <div id="demo-banner" class="demo-banner" role="note" hidden><strong>공개 데모</strong> 실제 개인정보가 담긴 문서는 올리지 마십시오. 처리는 이 브라우저 안에서만 이루어지지만, 업무 문서는 기관 내부 배포판을 사용하십시오.</div>
 
     <div class="app-workspace">
       <main id="main-content">
         <section id="tab-deidentify" class="tab-panel active" aria-labelledby="tabbtn-deidentify">
           <div class="workbar">
             <ol class="workflow-steps" id="workflow-steps" aria-label="비식별 처리 진행 단계">
-              <li class="step current" data-step="prepare" aria-current="step"><span>1</span><b>문서 준비</b></li>
-              <li class="step" data-step="rules"><span>2</span><b>규칙 기반 탐지</b></li>
-              <li class="step" data-step="ai"><span>3</span><b>AI 탐지</b><em class="step-ai" aria-hidden="true">AI<i></i><i></i><i></i></em></li>
-              <li class="step" data-step="review"><span>4</span><b>개인정보 검토</b></li>
-              <li class="step" data-step="confirm"><span>5</span><b>처리 확인</b></li>
-              <li class="step" data-step="complete"><span>6</span><b>완료</b></li>
+              <li class="step current" data-step="open" aria-current="step"><span>1</span><b>문서 열기</b></li>
+              <li class="step" data-step="review"><span>2</span><b>검토</b><em class="step-ai" aria-hidden="true">AI<i></i><i></i><i></i></em></li>
+              <li class="step" data-step="save"><span>3</span><b>저장</b></li>
             </ol>
             <div class="workbar-status">
               <span class="local-state">이 PC에서만 처리</span>
@@ -84,23 +85,29 @@
                   <h2>새 비식별 작업</h2>
                   <p>문서를 올리면 개인정보 후보를 찾아 드립니다. 직접 검토하고 실행하기 전에는 아무것도 변경되지 않습니다.</p>
                 </header>
+                <fieldset class="preset-picker" aria-describedby="preset-help">
+                  <legend>처리 목적</legend>
+                  <div id="preset-options" class="preset-options"></div>
+                  <p id="preset-help" class="muted">목적에 맞춰 처리방식과 보고서의 가림 사유가 정해집니다. 숨은 정보 제거는 모든 목적에서 켜져 있습니다.</p>
+                </fieldset>
                 <div class="start-grid">
                   <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="문서 선택 또는 끌어놓기">
                     <svg class="drop-icon" viewBox="0 0 48 48" aria-hidden="true"><path d="M13 5h15l10 10v28H13z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><path d="M28 5v10h10" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><rect x="18" y="24" width="15" height="5" rx="1" fill="currentColor"/><path d="M18 34h15" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
                     <p class="drop-main">처리할 문서를 여기에 끌어다 놓으세요</p>
-                    <p class="drop-sub">또는 버튼을 눌러 파일을 선택하세요</p>
+                    <p class="drop-sub">또는 버튼을 눌러 파일을 선택하세요 · 여러 개를 고르면 차례로 처리합니다</p>
                     <span class="btn primary lg drop-cta" aria-hidden="true">컴퓨터에서 문서 선택</span>
-                    <input type="file" id="file-input" accept=".txt,.csv,.xlsx,.docx,.hwpx,.pdf" hidden />
+                    <input type="file" id="file-input" accept=".txt,.csv,.xlsx,.docx,.hwpx,.hwp,.pdf" multiple hidden />
                   </div>
 
                   <aside class="spec-sheet" aria-labelledby="spec-title">
                     <h3 id="spec-title">처리 기준</h3>
                     <dl>
-                      <div><dt>지원 형식</dt><dd class="format-tags"><span>TXT</span><span>CSV</span><span>XLSX</span><span>DOCX</span><span>HWPX</span><span>PDF</span></dd></div>
+                      <div><dt>지원 형식</dt><dd class="format-tags"><span>TXT</span><span>CSV</span><span>XLSX</span><span>DOCX</span><span>HWPX</span><span>HWP</span><span>PDF</span></dd></div>
                       <div><dt>최대 용량</dt><dd>파일당 20MB</dd></div>
-                      <div><dt>지원 제외</dt><dd>구형 HWP·DOC·XLS, 암호·DRM 문서, 스캔 이미지 PDF</dd></div>
+                      <div><dt>지원 제외</dt><dd>구형 DOC·XLS, 암호·DRM 문서 (구형 HWP는 글자만 HWPX로, 스캔 PDF는 글자 인식 후 처리)</dd></div>
                       <div><dt>처리 위치</dt><dd>현재 PC 안에서만 처리, 외부 전송 없음</dd></div>
                       <div><dt>원본 파일</dt><dd>변경하지 않고 결과를 새 파일로 저장</dd></div>
+                      <div><dt>숨은 정보</dt><dd>변경 내용·메모·작성자·미리보기 그림·링크까지 정리</dd></div>
                       <div><dt>탐지 방식</dt><dd>규칙 기반 탐지 + 로컬 AI 보조(선택)</dd></div>
                     </dl>
                     <p class="spec-note">자동 탐지는 모든 개인정보를 찾지 못할 수 있으므로 최종 검토가 필요합니다.</p>
@@ -135,7 +142,7 @@
               <span class="ai-spinner" aria-hidden="true"></span>
               <div class="ai-banner-copy">
                 <strong>AI가 문맥 속 성명·주소를 추가로 찾고 있습니다</strong>
-                <span>탐지가 끝나면 검토를 시작할 수 있습니다. 그동안 화면은 읽기 전용이며, 새로 찾은 후보는 표에 자동으로 추가됩니다.</span>
+                <span>기다리지 않고 바로 검토해도 됩니다. 새로 찾은 후보는 표에 자동으로 추가되고, AI가 범위를 넓힌 후보는 다시 미확인으로 돌아갑니다.</span>
               </div>
               <div class="ai-banner-progress">
                 <div class="ai-status-bar" id="ai-progressbar" role="progressbar" aria-labelledby="ai-status-text" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="ai-progress" class="ai-status-fill"></div></div>
@@ -183,9 +190,15 @@
 
               <section class="pane candidate-pane" aria-labelledby="cand-pane-title">
                 <h2 id="cand-pane-title" class="sr-only">개인정보 후보</h2>
+                <div id="triage-bar" class="triage-bar" role="status" hidden>
+                  <p><strong id="triage-text"></strong> <span>형식 검증을 통과한 주민번호·전화번호·이메일 등입니다.</span></p>
+                  <button id="btn-triage-view" class="btn tiny">목록 보기</button>
+                  <button id="btn-triage-confirm" class="btn tiny primary">한 번에 처리</button>
+                </div>
                 <div id="status-filters" class="status-filters" role="group" aria-label="검토 상태 필터">
                   <button class="status-filter active" data-status="all" aria-pressed="true">전체 <span id="filter-count-all">0</span></button>
                   <button class="status-filter" data-status="pending" aria-pressed="false">미확인 <span id="filter-count-pending">0</span></button>
+                  <button class="status-filter" data-status="certain" aria-pressed="false">확실 <span id="filter-count-certain">0</span></button>
                   <button class="status-filter" data-status="ai" aria-pressed="false">AI 발견 <span id="filter-count-ai">0</span></button>
                   <button class="status-filter" data-status="disputed" aria-pressed="false">오탐 의심 <span id="filter-count-disputed">0</span></button>
                   <button class="status-filter" data-status="exclude" aria-pressed="false">제외 <span id="filter-count-exclude">0</span></button>
@@ -244,6 +257,10 @@
                   <p>실행하면 원본은 그대로 두고 비식별 처리된 결과 파일을 새로 만듭니다.</p>
                 </header>
                 <div id="confirm-ai-warning" class="alert alert-warn" hidden></div>
+                <div id="confirm-residue" class="alert alert-warn alert-action" hidden>
+                  <p id="confirm-residue-text"></p>
+                  <button id="btn-residue-add" class="btn small">후보로 추가하고 검토로 돌아가기</button>
+                </div>
                 <div class="confirm-layout">
                   <section class="sheet" aria-labelledby="confirm-summary-title">
                     <h3 id="confirm-summary-title">처리 요약</h3>
@@ -257,12 +274,24 @@
                       <div><h4>개인정보 유형별</h4><div id="confirm-type-counts"></div></div>
                     </div>
                   </section>
+                  <div class="confirm-side">
+                  <section class="sheet" aria-labelledby="purpose-title">
+                    <h3 id="purpose-title">처리 목적·사유</h3>
+                    <p id="confirm-preset" class="confirm-preset"></p>
+                    <label class="field">보고서에 적을 가림 사유<select id="legal-basis"></select></label>
+                  </section>
                   <section class="sheet mapping-choice" aria-labelledby="mapping-title">
                     <h3 id="mapping-title">복원용 대응표</h3>
                     <p class="muted">대응표가 있어야 나중에 원본 값으로 되돌릴 수 있습니다.</p>
                     <label class="choice-card"><input type="radio" name="mapping-choice" value="no" checked /><span><strong>생성하지 않음 <em>권장</em></strong><small>개인정보 원문이 담긴 파일을 남기지 않습니다.</small></span></label>
                     <label class="choice-card danger-choice"><input type="radio" name="mapping-choice" value="yes" /><span><strong>복원을 위해 생성</strong><small>대응표에 개인정보 원문이 평문으로 포함되므로 결과 문서와 분리 보관해야 합니다.</small></span></label>
                   </section>
+                  <section class="sheet inspect-card" aria-labelledby="inspect-title">
+                    <h3 id="inspect-title">문서 검사</h3>
+                    <p class="muted">본문 밖에 숨어 있는 정보입니다. 실행하면 아래처럼 정리한 뒤 결과 파일을 다시 검사합니다.</p>
+                    <ul id="confirm-hidden-items" class="inspect-list"></ul>
+                  </section>
+                  </div>
                 </div>
               </div>
             </div>
@@ -278,11 +307,17 @@
               <div class="page page-wide">
                 <div id="ai-incomplete-warning" class="alert alert-warn" hidden></div>
                 <div id="unprocessed-warning" class="alert alert-warn" hidden></div>
+                <div id="residue-warning" class="alert alert-warn" hidden></div>
+                <div id="hygiene-ok" class="alert alert-ok" hidden></div>
                 <section class="completion-hero">
                   <span class="completion-icon" aria-hidden="true">✓</span>
                   <div class="completion-copy"><h2>비식별 처리가 완료되었습니다</h2><div id="result-summary" class="result-summary"></div></div>
-                  <button id="btn-download-result" class="btn primary lg">결과 문서 다운로드</button>
+                  <button id="btn-download-result" class="btn primary lg">결과 문서 저장</button>
                 </section>
+                <div id="queue-bar" class="alert alert-ok alert-action" hidden>
+                  <p id="queue-text"></p>
+                  <button id="btn-queue-next" class="btn primary small">다음 문서 처리</button>
+                </div>
                 <div class="result-grid">
                   <section class="sheet result-changes" aria-labelledby="changes-title">
                     <header class="sheet-head"><h3 id="changes-title">변경 내용</h3><div class="segmented" role="group" aria-label="비교 보기"><button class="seg-btn active" data-compare="changes" aria-pressed="true">변경 항목</button><button class="seg-btn" data-compare="side-by-side" aria-pressed="false">나란히 비교</button></div></header>
@@ -295,7 +330,9 @@
                   <aside class="result-side">
                     <section class="sheet additional-files" aria-labelledby="files-title">
                       <h3 id="files-title">추가 파일</h3>
-                      <button id="btn-download-summary" class="btn">처리 내역 보고서</button>
+                      <button id="btn-download-report" class="btn">처리 내역 보고서 (한글 HWPX)</button>
+                      <button id="btn-print-report" class="btn">보고서 인쇄 · PDF로 저장</button>
+                      <button id="btn-download-summary" class="btn ghost">처리 기록 (JSON)</button>
                       <button id="btn-download-mapping" class="btn danger-outline" hidden>대응표 다운로드 · 민감정보</button>
                       <p id="mapping-result-note" class="muted">대응표를 생성하지 않았습니다.</p>
                     </section>
@@ -322,6 +359,7 @@
                   <button class="settings-nav-btn active" data-settings="restore" aria-current="true">원본 복원</button>
                   <button class="settings-nav-btn" data-settings="policy">처리 정책</button>
                   <button class="settings-nav-btn" data-settings="rules">사용자 규칙</button>
+                  <button class="settings-nav-btn" data-settings="lists">허용·거부 목록</button>
                 </nav>
                 <div class="settings-content">
                   <section class="sheet settings-panel active" data-settings-panel="restore">
@@ -356,9 +394,24 @@
                   </section>
                   <section class="sheet settings-panel" data-settings-panel="rules">
                     <h3>사용자 규칙</h3>
-                    <p class="muted">정규표현식으로 조직 고유 번호나 코드를 탐지합니다. 규칙은 프로그램을 닫으면 사라집니다.</p>
+                    <p class="muted">정규표현식으로 조직 고유 번호나 코드를 탐지합니다. 규칙은 이 PC에 저장되며, 허용·거부 목록 화면에서 공용 설정 파일로 나눠 쓸 수 있습니다.</p>
                     <div class="rule-editor"><label class="field">규칙 이름<input type="text" id="rule-name" placeholder="예: 사번" /></label><label class="field">정규표현식<input type="text" id="rule-pattern" placeholder="예: EMP-\d{6}" spellcheck="false" /></label><button id="btn-add-rule" class="btn">규칙 추가</button></div>
                     <ul id="rule-list" class="rule-list"></ul>
+                  </section>
+                  <section class="sheet settings-panel" data-settings-panel="lists">
+                    <h3>허용·거부 목록</h3>
+                    <p class="muted">한 줄에 값 하나씩 적습니다. 이 PC에 저장되며, 개인정보 원문을 넣을 때는 기관 보안 지침을 따르십시오.</p>
+                    <div class="list-editors">
+                      <label class="field">허용 목록 <small>항상 제외 — 기관 대표번호, 공개 부서 이메일 등</small><textarea id="allow-list" rows="7" spellcheck="false" placeholder="02-2100-3847&#10;info@example.go.kr"></textarea></label>
+                      <label class="field">거부 목록 <small>항상 찾음 — 규칙이 못 찾는 내부 코드·특정 이름</small><textarea id="deny-list" rows="7" spellcheck="false" placeholder="프로젝트 백두&#10;A-77"></textarea></label>
+                    </div>
+                    <div class="list-actions">
+                      <button id="btn-save-lists" class="btn primary small">목록 저장</button>
+                      <span class="sp"></span>
+                      <button id="btn-export-org" class="btn small">공용 설정 내보내기</button>
+                      <label class="btn small file-btn">공용 설정 가져오기<input type="file" id="org-import-input" accept=".json" hidden /></label>
+                    </div>
+                    <p class="muted">공용 설정 파일에는 사용자 규칙·허용/거부 목록·처리 정책이 들어갑니다. 기관 담당자가 만들어 배포하면 모든 PC가 같은 기준으로 처리합니다.</p>
                   </section>
                 </div>
               </div>
@@ -369,6 +422,7 @@
     </div>
   </div>
 
+  <div id="print-report" class="print-report"></div>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <div id="live-region" class="sr-only" role="status" aria-live="polite"></div>
   <script type="module" src="/src/main.js"></script>

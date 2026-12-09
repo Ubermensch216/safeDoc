@@ -9,6 +9,9 @@ import {
   VERIFY_SCHEMA, VERIFY_SYSTEM_PROMPT, buildVerifyMessage,
 } from './prompt.js';
 
+// 데스크톱 셸 안에서는 셸이 Ollama로 중계한다 (웹뷰 출처가 Ollama 허용 목록에 없다)
+import { aiFetch } from '../platform/desktop.js';
+
 export const DEFAULT_ENDPOINT = 'http://localhost:11434';
 export const DEFAULT_MODEL = 'gemma4:e2b';
 
@@ -55,7 +58,7 @@ function withTimeout(signal, ms) {
 export async function checkAvailability({ endpoint = DEFAULT_ENDPOINT, model = DEFAULT_MODEL, signal } = {}) {
   let version;
   try {
-    const res = await fetch(`${endpoint}/api/version`, {
+    const res = await aiFetch(`${endpoint}/api/version`, {
       signal: AbortSignal.timeout ? AbortSignal.timeout(HEALTH_TIMEOUT_MS) : signal,
     });
     if (!res.ok) throw new Error(String(res.status));
@@ -66,7 +69,7 @@ export async function checkAvailability({ endpoint = DEFAULT_ENDPOINT, model = D
 
   let models = [];
   try {
-    const res = await fetch(`${endpoint}/api/tags`, {
+    const res = await aiFetch(`${endpoint}/api/tags`, {
       signal: AbortSignal.timeout ? AbortSignal.timeout(HEALTH_TIMEOUT_MS) : signal,
     });
     if (res.ok) models = ((await res.json())?.models || []).map((m) => m.name);
@@ -155,7 +158,7 @@ async function chatJson(systemPrompt, userMessage, schema, {
   const { signal: reqSignal, cleanup } = withTimeout(signal, REQUEST_TIMEOUT_MS);
   let res;
   try {
-    res = await fetch(`${endpoint}/api/chat`, {
+    res = await aiFetch(`${endpoint}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),

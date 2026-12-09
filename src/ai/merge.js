@@ -17,6 +17,7 @@ import {
   detectPassport, detectBusinessNo, detectVehicle, detectIP, detectBirthDate,
 } from '../detect/rules/misc.js';
 import { getContext } from '../detect/rules/helpers.js';
+import { REVIEW_STATES, setReviewState } from '../core/reviewState.js';
 
 // AI 단독 후보의 신뢰도 상한. 모델의 자기보고 신뢰도는 신뢰하지 않는다.
 export const AI_CONFIDENCE = 0.7;
@@ -81,6 +82,7 @@ const isTrustedRule = (c) => STRUCTURED_TYPES.has(c.type) && c.confidence >= 0.7
 export function mergeAiResults(candidates, aiCandidates, disputed, ctx) {
   const { text, chunkStart = 0, chunkEnd = Number.MAX_SAFE_INTEGER } = ctx;
   const added = [];
+  const reopened = [];
   let confirmedCount = 0;
 
   for (const ai of aiCandidates) {
@@ -103,7 +105,11 @@ export function mergeAiResults(candidates, aiCandidates, disputed, ctx) {
       // 사용자가 손대지 않았다면 더 넓은 범위로 확장한다.
       // (예: 규칙이 "길동"만 잡은 것을 AI가 "홍길동"으로 잡은 경우)
       const [only] = overlapping;
-      if (overlapping.length === 1 && strictlyContains(ai, only) && !only.userModified) {
+      // AI 탐지 중에도 검토할 수 있으므로, 처리/제외만 정한 후보(유형·처리방식·범위는 그대로)는
+      // 넓힐 수 있다. 판단은 좁은 범위에 대한 것이었으므로 넓힌 뒤에는 미확인으로 되돌려 다시 묻는다.
+      // (예: '길동'을 처리로 정했는데 AI가 '홍길동'을 찾음 → 그대로 두면 '홍'이 결과에 남는다)
+      const decisionOnly = only.userModified && !only.userEdited;
+      if (overlapping.length === 1 && strictlyContains(ai, only) && (!only.userModified || decisionOnly)) {
         only.start = ai.start;
         only.end = ai.end;
         only.originalText = text.slice(ai.start, ai.end);
@@ -111,6 +117,12 @@ export function mergeAiResults(candidates, aiCandidates, disputed, ctx) {
         only.aiConfirmed = true;
         only.aiExpanded = true;
         if (!only.aiReason) only.aiReason = ai.aiReason;
+        if (decisionOnly && only.reviewState && only.reviewState !== REVIEW_STATES.PENDING) {
+          setReviewState(only, REVIEW_STATES.PENDING, { userModified: false });
+          only.userModified = false;
+          only.aiReopened = true;
+          reopened.push(only);
+        }
         confirmedCount += 1;
       }
       // 그 외 겹침은 건드리지 않는다 (사용자 검토 상태 보존)
@@ -154,5 +166,5 @@ export function mergeAiResults(candidates, aiCandidates, disputed, ctx) {
     }
   }
 
-  return { added, confirmedCount, disputedCount };
+  return { added, reopened, confirmedCount, disputedCount };
 }

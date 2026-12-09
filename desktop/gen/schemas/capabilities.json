@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"safeDoc 창에 필요한 최소 권한 (이벤트 수신만). 파일·네트워크 권한은 주지 않고 아래 명령만 쓴다.","local":true,"windows":["main"],"permissions":["core:event:default"]}}

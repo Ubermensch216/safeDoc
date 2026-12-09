@@ -8,6 +8,7 @@ import { PDFDocument, rgb, degrees } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { tokenFontBytes } from '../assets/tokenFont.js';
 import { AppError } from '../core/errors.js';
+import { ocrLinesToSegments } from './ocr.js';
 
 const MAX_PAGES = 500; // 기술명세서 Ⅺ-3 처리 한도
 const RENDER_SCALE = 2; // 페이지 이미지 해상도 배율
@@ -23,6 +24,24 @@ function ensureWorker() {
       });
   }
   return workerReady;
+}
+
+// 그림 해독기(JBIG2·JPEG2000) 위치 — http(s)로 열었을 때 결과물 옆 pdfjs/ 폴더
+function pdfWasmUrl() {
+  if (typeof window === 'undefined' || !/^https?:$/.test(window.location.protocol)) return undefined;
+  return new URL('pdfjs/', window.location.href).href;
+}
+
+// 그림 해독에 실패하면 pdf.js가 끝내 그리지 못하고 멈출 수 있다. 무한 대기 대신 오류로 끝낸다.
+const RENDER_TIMEOUT_MS = 60000;
+function withRenderTimeout(promise) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new AppError('E005', 'PDF 페이지를 그리지 못했습니다. 이 PDF의 그림 압축 방식은 현재 실행 환경에서 해독할 수 없습니다(start.bat으로 열면 해독기를 쓸 수 있습니다).')), RENDER_TIMEOUT_MS);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 // 같은 줄 판정 임계값(pt)
@@ -61,13 +80,18 @@ export function sliceGeometry(seg, from, to) {
   };
 }
 
-export async function parsePdf(buffer, { render = typeof document !== 'undefined' } = {}) {
+/**
+ * @param {Object} options
+ * @param {Function} [options.ocr] 텍스트 레이어가 없을 때 쓸 글자 인식 함수 (pngBytes, pageIndex) → 줄 목록
+ * @param {Function} [options.onOcrProgress] (done, total)
+ */
+export async function parsePdf(buffer, { render = typeof document !== 'undefined', ocr = null, onOcrProgress = null } = {}) {
   await ensureWorker();
 
   let doc;
   let loadingTask;
   try {
-    loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+    loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer), wasmUrl: pdfWasmUrl() });
     doc = await loadingTask.promise;
   } catch (e) {
     if (e?.name === 'PasswordException') throw new AppError('E004');
@@ -129,7 +153,16 @@ export async function parsePdf(buffer, { render = typeof document !== 'undefined
       canvas.width = Math.ceil(rv.width);
       canvas.height = Math.ceil(rv.height);
       const ctx = canvas.getContext('2d');
-      await page.render({ canvasContext: ctx, viewport: rv }).promise;
+      // intent 'print': 화면용(display) 렌더링은 requestAnimationFrame에 맞춰 진행되어
+      // 탭이 가려지면 멈춘다. 인쇄용 경로는 그렇지 않고, 결과물에도 인쇄되는 모습이 맞다.
+      const task = page.render({ canvasContext: ctx, viewport: rv, intent: 'print' });
+      try {
+        await withRenderTimeout(task.promise);
+      } catch (err) {
+        task.cancel();
+        await loadingTask.destroy();
+        throw err;
+      }
       const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
       pageImages.push(new Uint8Array(await blob.arrayBuffer()));
       canvas.width = 0; // 메모리 해제
@@ -145,8 +178,33 @@ export async function parsePdf(buffer, { render = typeof document !== 'undefined
     measureCanvas.height = 0;
   }
 
+  let ocrUsed = false;
   if (text.trim().length === 0) {
-    throw new AppError('E006', '텍스트 레이어가 없는 PDF(스캔 문서)는 지원하지 않습니다.');
+    // 스캔 문서: 렌더링한 페이지 그림에서 글자를 읽어 같은 세그먼트 구조로 만든다.
+    // 결과 PDF는 원래부터 그림만 쓰므로(텍스트 레이어 없음) 그대로 가림 처리된다.
+    if (!ocr || !render) {
+      throw new AppError('E006', ocr === null && render
+        ? '텍스트 레이어가 없는 PDF(스캔 문서)입니다. 글자 인식은 start.bat(로컬 서버)이나 설치형 앱으로 열었을 때 쓸 수 있습니다.'
+        : '텍스트 레이어가 없는 PDF(스캔 문서)는 지원하지 않습니다.');
+    }
+    ocrUsed = true;
+    for (let i = 0; i < pageImages.length; i++) {
+      onOcrProgress?.(i, pageImages.length);
+      const lines = await ocr(pageImages[i], i);
+      const built = ocrLinesToSegments(lines, {
+        page: i,
+        pageHeight: pageSizes[i].height,
+        scale: RENDER_SCALE,
+        startOffset: text.length,
+        separator: text.length > 0 && lines.length ? '\n' : '',
+      });
+      text += built.text;
+      segments.push(...built.segments);
+    }
+    onOcrProgress?.(pageImages.length, pageImages.length);
+    if (text.trim().length === 0) {
+      throw new AppError('E006', '스캔 문서에서 글자를 읽지 못했습니다. 해상도가 낮거나 손글씨일 수 있습니다.');
+    }
   }
 
   return {
@@ -155,7 +213,7 @@ export async function parsePdf(buffer, { render = typeof document !== 'undefined
     segments,
     pageSizes,
     pageImages,
-    meta: { pageCount: pageSizes.length, charCount: text.length },
+    meta: { pageCount: pageSizes.length, charCount: text.length, ocr: ocrUsed },
   };
 }
 
@@ -172,6 +230,69 @@ function sanitizeForFont(s) {
   return out;
 }
 
+// 가림 상자 하나의 기하 정보 (PDF 좌표, 왼쪽 아래 원점)
+function redactionBoxes(parsed, c) {
+  const boxes = [];
+  const overlapping = parsed.segments.filter((s) => c.start < s.globalEnd && s.globalStart < c.end);
+  for (const seg of overlapping) {
+    const from = Math.max(c.start, seg.globalStart) - seg.globalStart;
+    const to = Math.min(c.end, seg.globalEnd) - seg.globalStart;
+    const geometry = sliceGeometry(seg, from, to);
+    const angle = seg.angle || 0;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    // 실제 글리프 경계의 안티앨리어싱 픽셀이 남지 않도록 사방에 보수적 여백을 둔다.
+    const padX = Math.max(1.5, seg.fontH * 0.12);
+    const start = Math.max(0, geometry.offset - padX);
+    const rw = Math.min(seg.width - start + padX, geometry.width + padX * 2);
+    const bottom = -seg.fontH * 0.35;
+    boxes.push({
+      page: seg.page, angle, seg, start,
+      x: seg.x + cos * start - sin * bottom,
+      y: seg.y + sin * start + cos * bottom,
+      w: rw,
+      h: seg.fontH * 1.5,
+    });
+  }
+  return boxes;
+}
+
+// 페이지 그림의 픽셀 자체를 흰색으로 칠한다.
+// 그림 위에 상자를 덧그리기만 하면 그림 안에 원문 글자가 그대로 남아,
+// PDF에서 그림을 꺼내면 원문을 볼 수 있다. 반드시 픽셀을 지운 뒤 넣는다.
+async function burnRedactions(pngBytes, boxes, pageWidth, pageHeight) {
+  if (boxes.length === 0) return pngBytes;
+  if (typeof createImageBitmap !== 'function' || (typeof OffscreenCanvas === 'undefined' && typeof document === 'undefined')) {
+    // 픽셀을 지울 수 없으면 원문이 남은 결과를 만들지 않는다.
+    throw new AppError('E008');
+  }
+  const bitmap = await createImageBitmap(new Blob([pngBytes], { type: 'image/png' }));
+  const offscreen = typeof OffscreenCanvas !== 'undefined';
+  const canvas = offscreen
+    ? new OffscreenCanvas(bitmap.width, bitmap.height)
+    : Object.assign(document.createElement('canvas'), { width: bitmap.width, height: bitmap.height });
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(bitmap, 0, 0);
+  bitmap.close?.();
+  const sx = canvas.width / pageWidth;
+  const sy = canvas.height / pageHeight;
+  ctx.fillStyle = '#ffffff';
+  for (const b of boxes) {
+    ctx.save();
+    // PDF(아래→위) 좌표를 그림(위→아래) 좌표로 바꾸고, 반시계 회전을 캔버스 방향으로 뒤집는다
+    ctx.translate(b.x * sx, (pageHeight - b.y) * sy);
+    ctx.rotate(-b.angle);
+    ctx.fillRect(-1, -b.h * sy - 1, b.w * sx + 2, b.h * sy + 2);
+    ctx.restore();
+  }
+  const blob = offscreen
+    ? await canvas.convertToBlob({ type: 'image/png' })
+    : await new Promise((res) => canvas.toBlob(res, 'image/png'));
+  canvas.width = 0; // 메모리 해제
+  canvas.height = 0;
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
 // 적용 내역을 반영한 새 PDF 생성
 export async function buildPdfResult(parsed, applied) {
   try {
@@ -183,58 +304,44 @@ export async function buildPdfResult(parsed, applied) {
       font = await pdfDoc.embedFont(tokenFontBytes(), { subset: true });
     }
 
+    const perCandidate = sorted.map((c) => ({ c, boxes: redactionBoxes(parsed, c) }));
+
     const pages = [];
     for (let i = 0; i < parsed.pageSizes.length; i++) {
       const { width, height } = parsed.pageSizes[i];
       const page = pdfDoc.addPage([width, height]);
       if (parsed.pageImages[i]) {
-        const png = await pdfDoc.embedPng(parsed.pageImages[i]);
+        const boxes = perCandidate.flatMap((p) => p.boxes.filter((b) => b.page === i));
+        const clean = await burnRedactions(parsed.pageImages[i], boxes, width, height);
+        const png = await pdfDoc.embedPng(clean);
         page.drawImage(png, { x: 0, y: 0, width, height });
       }
       pages.push(page);
     }
 
-    for (const c of sorted) {
-      // 후보와 겹치는 세그먼트별로 원문 영역을 불투명 처리
-      const overlapping = parsed.segments.filter(
-        (s) => c.start < s.globalEnd && s.globalStart < c.end,
-      );
+    for (const { c, boxes } of perCandidate) {
       let first = true;
-      for (const seg of overlapping) {
-        const page = pages[seg.page];
-        const from = Math.max(c.start, seg.globalStart) - seg.globalStart;
-        const to = Math.min(c.end, seg.globalEnd) - seg.globalStart;
-        const geometry = sliceGeometry(seg, from, to);
-        const angle = seg.angle || 0;
-        const cos = Math.cos(angle);
-        const sin = Math.sin(angle);
-        // 실제 글리프 경계의 안티앨리어싱 픽셀이 남지 않도록 사방에 보수적 여백을 둔다.
-        const padX = Math.max(1.5, seg.fontH * 0.12);
-        const start = Math.max(0, geometry.offset - padX);
-        const rw = Math.min(seg.width - start + padX, geometry.width + padX * 2);
-        const bottom = -seg.fontH * 0.35;
-        const rx = seg.x + cos * start - sin * bottom;
-        const ry = seg.y + sin * start + cos * bottom;
-        const rh = seg.fontH * 1.5;
-
+      for (const b of boxes) {
+        const page = pages[b.page];
+        // 그림이 없는 경우(시험 환경)에도 같은 위치를 덮는다
         page.drawRectangle({
-          x: rx, y: ry, width: rw, height: rh,
-          rotate: degrees((angle * 180) / Math.PI),
+          x: b.x, y: b.y, width: b.w, height: b.h,
+          rotate: degrees((b.angle * 180) / Math.PI),
           color: rgb(1, 1, 1),
         });
-
         if (first) {
           // 시작 세그먼트 위치에 치환 토큰 표시 (영역 폭에 맞게 축소)
+          const { seg, start, angle } = b;
+          const cos = Math.cos(angle);
+          const sin = Math.sin(angle);
           const label = sanitizeForFont(c.replacementText);
           let size = seg.fontH * 0.9;
           const labelWidth = font.widthOfTextAtSize(label, size);
-          const available = Math.max(rw, 20);
+          const available = Math.max(b.w, 20);
           if (labelWidth > available) size *= available / labelWidth;
           size = Math.max(size, 4);
-          const labelX = seg.x + cos * start;
-          const labelY = seg.y + sin * start;
           page.drawText(label, {
-            x: labelX, y: labelY, size, font,
+            x: seg.x + cos * start, y: seg.y + sin * start, size, font,
             rotate: degrees((angle * 180) / Math.PI),
             color: rgb(0.1, 0.1, 0.1),
           });

@@ -5,15 +5,37 @@ const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 
 describe('전면 개편 UI 계약', () => {
-  it('6단계 작업 흐름과 독립 처리 확인 화면을 제공한다', () => {
-    // 문서 준비 → 규칙 기반 탐지 → AI 탐지 → 개인정보 검토 → 처리 확인 → 완료
-    const steps = ['prepare', 'rules', 'ai', 'review', 'confirm', 'complete'];
+  it('사용자에게는 3단계(문서 열기 → 검토 → 저장)만 보이고 처리 확인 화면은 따로 둔다', () => {
+    const steps = ['open', 'review', 'save'];
     const found = [...html.matchAll(/<li class="step[^"]*" data-step="(\w+)"/g)].map((m) => m[1]);
     expect(found).toEqual(steps);
-    expect(html).toContain('<b>규칙 기반 탐지</b>');
-    expect(html).toContain('<b>AI 탐지</b>');
+    expect(html).toContain('<b>문서 열기</b>');
+    expect(html).toContain('<b>검토</b>');
+    expect(html).toContain('<b>저장</b>');
+    // AI 진행 표시는 '검토' 단계 위에 붙는다
+    expect(/data-step="review"[^\n]*class="step-ai"/.test(html)).toBe(true);
     expect(html).toContain('id="screen-confirm"');
     expect(html).toContain('id="btn-to-confirm"');
+  });
+
+  it('AI 탐지 중에도 검토할 수 있고, 확실 항목 묶음·누락 점검·문서 검사·재검사 결과를 보여 준다', () => {
+    expect(html).not.toContain('읽기 전용');
+    expect(main).not.toContain('onReadOnlyChange');
+    for (const id of ['triage-bar', 'btn-triage-confirm', 'confirm-residue', 'btn-residue-add', 'confirm-hidden-items', 'residue-warning', 'hygiene-ok', 'legal-basis', 'preset-options', 'btn-download-report', 'btn-print-report', 'queue-bar', 'demo-banner']) {
+      expect(html).toContain(`id="${id}"`);
+    }
+    expect(html).toContain('data-status="certain"');
+    expect(html).toMatch(/<input type="file" id="file-input"[^>]*\.hwp,[^>]*multiple/);
+    expect(html).toContain('rel="manifest" href="manifest.webmanifest"');
+  });
+
+  it('CSP는 로컬 AI·같은 출처(글자 인식 엔진)만 허용하고 외부 연결을 막는다', () => {
+    const csp = /Content-Security-Policy"\s+content="([^"]+)"/.exec(html)[1];
+    const connect = /connect-src ([^;]+);/.exec(csp)[1].trim().split(/\s+/);
+    // ipc:·ipc.localhost 는 데스크톱 셸(Tauri) 내부 통신 주소로, 일반 브라우저에서는 쓰이지 않는다
+    expect(connect).toEqual(["'self'", 'http://localhost:11434', 'http://127.0.0.1:11434', 'ipc:', 'http://ipc.localhost']);
+    expect(csp).toContain("'wasm-unsafe-eval'");
+    expect(csp).toContain("object-src 'none'");
   });
 
   it('작업 중심 내비게이션에 접근 가능한 이름을 제공하고 상단 바에 메뉴명만 배치한다', () => {
@@ -56,8 +78,8 @@ describe('전면 개편 UI 계약', () => {
 
     const manage = /<section id="tab-manage"[\s\S]*?<\/section>\s*<\/main>/.exec(html)[0];
     const items = [...manage.matchAll(/<button class="settings-nav-btn[^"]*" data-settings="(\w+)"[^>]*>([^<]+)</g)];
-    expect(items.map((m) => [m[1], m[2]])).toEqual([['restore', '원본 복원'], ['policy', '처리 정책'], ['rules', '사용자 규칙']]);
-    for (const id of ['policy-list', 'rule-list', 'btn-restore']) expect(manage).toContain(`id="${id}"`);
+    expect(items.map((m) => [m[1], m[2]])).toEqual([['restore', '원본 복원'], ['policy', '처리 정책'], ['rules', '사용자 규칙'], ['lists', '허용·거부 목록']]);
+    for (const id of ['policy-list', 'rule-list', 'btn-restore', 'allow-list', 'deny-list', 'btn-export-org', 'org-import-input']) expect(manage).toContain(`id="${id}"`);
     expect(manage).not.toContain('id="ai-enabled"');
     expect(manage).not.toContain('id="btn-reset-settings"');
   });

@@ -346,7 +346,7 @@ main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: colu
 
 /* 현재 단계 안의 "AI 작업 중" 표시 — AI 탐지가 진행되는 동안에만 보인다 */
 .step-ai { display: none; }
-.step[data-step="ai"].current .step-ai {
+.workflow-steps.ai-running .step[data-step="review"].current .step-ai {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -372,8 +372,8 @@ main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: colu
 .step-ai i:nth-of-type(2) { animation-delay: .15s; }
 .step-ai i:nth-of-type(3) { animation-delay: .3s; }
 /* 현재 단계 번호 원 둘레에 도는 고리 */
-.step[data-step="ai"].current span { position: relative; }
-.step[data-step="ai"].current span::after {
+.workflow-steps.ai-running .step[data-step="review"].current span { position: relative; }
+.workflow-steps.ai-running .step[data-step="review"].current span::after {
   content: '';
   position: absolute;
   inset: -5px;
@@ -425,12 +425,7 @@ main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: colu
   animation: ai-stripes .9s linear infinite;
 }
 .ai-status-text { color: var(--ink); font-size: var(--fs-sm); font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
-/* AI 탐지(3단계) 중 검토 화면은 읽기 전용: 보기·스크롤·이동은 되지만 살짝 비활성으로 보인다 */
-.review-layout, .review-footer { transition: opacity .25s, filter .25s; }
-#screen-review.ai-running .review-layout,
-#screen-review.ai-running .review-footer { opacity: .62; filter: saturate(.55); }
-#screen-review[data-readonly] :is(.c-decision, .c-same, .c-type, .c-action),
-#screen-review[data-readonly] [inert] { cursor: not-allowed; }
+/* AI 탐지 중에도 검토할 수 있다. 화면을 흐리게 하지 않는다. */
 /* 새로 찾은 후보가 표에 나타날 때 잠깐 강조한다 */
 .app-shell:has(#ai-status:not([hidden])) .cand.src-ai { animation: cand-flash 2s ease-out; }
 @keyframes cand-flash { from { background: var(--accent-line); } to { background: var(--surface); } }
@@ -1110,4 +1105,69 @@ mark.replaced { padding: 1px 2px; background: var(--ok-soft); border-radius: 2px
   .policy-item { grid-template-columns: minmax(0, 1fr) 128px; padding: var(--s2) 0; }
   .policy-example { grid-column: 1 / -1; }
   .restore-actions { flex-direction: column; align-items: stretch; }
+}
+
+
+/* =========================================================================
+   로드맵 P0~P2 추가 구성 요소
+   ========================================================================= */
+
+/* 공개 데모 표시 — GitHub Pages 등 공개 주소에서만 보인다 */
+.demo-banner { padding: 6px var(--s5); background: var(--warn-soft); border-bottom: 1px solid var(--warn-line); color: var(--warn); font-size: var(--fs-sm); }
+.demo-banner strong { margin-right: var(--s2); padding: 0 6px; border: 1px solid var(--warn-line); border-radius: var(--r-sm); }
+
+/* 처리 목적 선택 */
+.preset-picker { margin: 0 0 var(--s4); padding: 0; border: 0; }
+.preset-picker legend { margin-bottom: var(--s2); font-weight: 700; }
+.preset-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); }
+.preset-options .choice-card { margin-top: 0; }
+.preset-picker > .muted { margin-top: var(--s2); font-size: var(--fs-xs); }
+
+/* 버튼이 붙은 알림 */
+.alert-action { display: flex; align-items: center; gap: var(--s3); }
+.alert-action p { flex: 1; margin: 0; }
+.alert-action .btn { flex: none; }
+
+/* 확실 항목 묶음 */
+.triage-bar { display: flex; align-items: center; gap: var(--s2); margin: 0 0 var(--s2); padding: 8px var(--s3); background: var(--ok-soft); border: 1px solid var(--ok-line); border-radius: var(--r-md); font-size: var(--fs-sm); }
+.triage-bar p { flex: 1; min-width: 0; margin: 0; color: var(--ok); }
+.triage-bar p span { color: var(--ink-2); font-size: var(--fs-xs); }
+
+/* 처리 확인 오른쪽 열 */
+.confirm-side { display: grid; gap: var(--s4); }
+.confirm-preset { margin: var(--s2) 0 var(--s3); font-size: var(--fs-sm); }
+.confirm-preset strong { color: var(--accent); }
+.inspect-list { display: grid; gap: 0; margin: var(--s3) 0 0; padding: 0; list-style: none; }
+.inspect-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--s3); align-items: center; padding: 7px 0; border-top: 1px solid var(--line); font-size: var(--fs-sm); }
+.inspect-list .n { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.inspect-list .st { padding: 1px 7px; border-radius: var(--r-sm); font-size: var(--fs-xs); font-weight: 700; }
+.inspect-list .st-handled, .inspect-list .st-swept { background: var(--ok-soft); color: var(--ok); }
+.inspect-list .st-scanned { background: var(--accent-soft); color: var(--accent); }
+.inspect-list .st-manual { background: var(--warn-soft); color: var(--warn); }
+.inspect-list .empty { display: block; color: var(--ink-3); }
+
+/* 허용·거부 목록 */
+.list-editors { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4); margin-top: var(--s3); }
+.list-editors textarea { width: 100%; min-height: 140px; padding: var(--s2); border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--surface); color: var(--ink); font: var(--fs-sm) / 1.5 var(--font-mono); resize: vertical; }
+.list-editors small { display: block; color: var(--ink-3); font-weight: 400; }
+.list-actions { display: flex; align-items: center; gap: var(--s2); margin: var(--s3) 0; }
+.list-actions .sp { flex: 1; }
+.file-btn { cursor: pointer; }
+
+@media (max-width: 1024px) {
+  .preset-options, .list-editors { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* 처리 내역 보고서 인쇄 — 인쇄할 때만 보고서만 보인다 */
+.print-report { display: none; }
+@media print {
+  body.printing-report > :not(.print-report) { display: none !important; }
+  body.printing-report .print-report { display: block; color: #000; font: 10.5pt/1.5 "Malgun Gothic", sans-serif; }
+  .print-report h1 { margin: 0 0 12pt; font-size: 16pt; text-align: center; }
+  .print-report h2 { margin: 14pt 0 6pt; font-size: 12pt; }
+  .print-report table { width: 100%; margin-bottom: 6pt; border-collapse: collapse; }
+  .print-report th, .print-report td { padding: 3pt 6pt; border: 1px solid #888; text-align: left; }
+  .print-report th { background: #eee; }
+  .print-report .print-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12pt; }
+  .print-report .print-foot { margin-top: 16pt; color: #555; font-size: 9pt; }
 }

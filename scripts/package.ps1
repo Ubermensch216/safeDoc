@@ -50,8 +50,18 @@ Copy-Item -LiteralPath $indexPath -Destination (Join-Path $stage 'index.html')
 foreach ($f in 'start.bat', 'serve.ps1', 'README.txt') {
     Copy-Item -LiteralPath (Join-Path $root "deploy\$f") -Destination (Join-Path $stage $f)
 }
+# 설치형 웹앱(PWA) 파일과 글자 인식 엔진 (serve.ps1 이 정해진 목록만 내준다)
+$distDir = Join-Path $root 'dist'
+foreach ($f in 'manifest.webmanifest', 'sw.js') {
+    $src = Join-Path $distDir $f
+    if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $stage $f) }
+}
+foreach ($d in 'icons', 'ocr', 'pdfjs') {
+    $src = Join-Path $distDir $d
+    if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $stage $d) -Recurse }
+}
 
-foreach ($f in Get-ChildItem -LiteralPath $stage) {
+foreach ($f in Get-ChildItem -LiteralPath $stage -File -Recurse) {
     Write-Ok ("{0,-12} {1,8:N1} KB" -f $f.Name, ($f.Length / 1KB))
 }
 

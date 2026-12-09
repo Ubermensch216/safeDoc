@@ -167,7 +167,7 @@ async function detectResilient(piece, opts, stats, cov, depth = 0) {
   const range = { start: piece.base, end: piece.base + piece.text.length };
   let result;
   try {
-    result = await detectChunk(piece.text, opts);
+    result = await (opts.backend?.detectChunk || detectChunk)(piece.text, opts);
   } catch (e) {
     if (e instanceof AiError && (e.kind === 'aborted' || e.kind === 'offline')) throw e;
     // 입력이 창보다 길어 거부되면 잘린 응답과 같이 나눠서 다시 묻는다
@@ -225,6 +225,7 @@ export async function runAiDetection(parsed, candidates, {
   signal,
   onChunkMerged,
   maxChunks = DEFAULT_MAX_CHUNKS,
+  backend = null, // ai/backend.js — 생략하면 Ollama
 } = {}) {
   const startedAt = Date.now();
   resetAiIdCounter();
@@ -252,7 +253,7 @@ export async function runAiDetection(parsed, candidates, {
 
     const chunk = chunks[i];
     const chunkEnd = chunk.base + chunk.text.length;
-    const opts = { endpoint, model, signal };
+    const opts = { endpoint, model, signal, backend };
     // 이 구간의 검사 범위는 결과를 병합한 뒤에만 확정한다 (병합 전 중단되면 읽은 것이 아니다)
     const chunkCov = { covered: [], missed: [] };
 
@@ -292,7 +293,7 @@ export async function runAiDetection(parsed, candidates, {
     let disputed = [];
     if (askedValues.length > 0) {
       try {
-        const { judgements, truncated } = await verifyChunk(chunk.text, askedValues, opts);
+        const { judgements, truncated } = await (opts.backend?.verifyChunk || verifyChunk)(chunk.text, askedValues, opts);
         disputed = collectDisputed(judgements, askedValues, chunk);
         // 판정이 잘려 일부 후보는 오탐 여부를 묻지 못했다. 표시만 빠질 뿐 탐지에는 영향이 없다.
         if (truncated) stats.failedVerifications += 1;
@@ -325,7 +326,7 @@ export async function runAiDetection(parsed, candidates, {
     runMissed.push(...chunkCov.missed);
 
     if (onChunkMerged) {
-      onChunkMerged({ index: i, total: chunks.length, added: merged.added, stats });
+      onChunkMerged({ index: i, total: chunks.length, added: merged.added, reopened: merged.reopened || [], stats });
     }
   }
 

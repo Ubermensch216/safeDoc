@@ -5,13 +5,15 @@ import { parseCsv, columnCandidates, buildCsvResult } from '../parsers/csv.js';
 import { parseZipDocument, buildZipResult, restoreZipDocument } from '../parsers/xmlDoc.js';
 import { extractTabularCandidates } from '../parsers/tabular.js';
 import { parsePdf, buildPdfResult } from '../parsers/pdf.js';
+import { parseHwp, buildHwpResult } from '../parsers/hwp.js';
 import { restoreText } from './restore.js';
 import { detectAll, resolveOverlaps } from '../detect/engine.js';
 import { getContext } from '../detect/rules/helpers.js';
 import { AppError } from './errors.js';
 
 // PDF는 비동기 파싱이므로 항상 await하여 사용한다
-export async function parseDocument(file) {
+// options.ocr / options.onOcrProgress: 스캔 PDF 글자 인식 (브라우저에서 http로 열었을 때만 넘긴다)
+export async function parseDocument(file, options = {}) {
   switch (file.ext) {
     case 'txt':
       return parseTxt(file.buffer);
@@ -22,7 +24,9 @@ export async function parseDocument(file) {
     case 'hwpx':
       return parseZipDocument(file.buffer, file.ext);
     case 'pdf':
-      return parsePdf(file.buffer);
+      return parsePdf(file.buffer, { ocr: options.ocr ?? null, onOcrProgress: options.onOcrProgress });
+    case 'hwp':
+      return parseHwp(file.buffer);
     default:
       throw new AppError('E001');
   }
@@ -82,6 +86,9 @@ export async function buildResult(parsed, processedText, applied = []) {
     case 'pdf':
       // 페이지 이미지 + 개인정보 영역 불투명 처리 + 치환 토큰 표시
       return buildPdfResult(parsed, applied);
+    case 'hwp':
+      // 구형 한글: 글자만 담은 새 HWPX
+      return buildHwpResult(parsed, processedText);
     default:
       throw new AppError('E008');
   }

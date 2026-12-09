@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { mergeAiResults, adjudicateType, resetAiIdCounter, AI_CONFIDENCE } from '../../src/ai/merge.js';
 import { isDisputeEligible } from '../../src/ai/aiDetect.js';
+import { REVIEW_STATES, setReviewState } from '../../src/core/reviewState.js';
 
 const TEXT = '성명: 홍길동 주민등록번호: 900101-1234567 담당 김서연';
 
@@ -93,16 +94,30 @@ describe('병합 규칙', () => {
     expect(cands[0].aiExpanded).toBe(true);
   });
 
-  it('사용자가 수정한 후보의 범위는 바꾸지 않는다', () => {
+  it('사용자가 유형·처리방식·범위를 직접 고친 후보의 범위는 바꾸지 않는다', () => {
     const s = TEXT.indexOf('홍길동');
     const cands = [rule(s + 1, s + 3, 'PERSON_NAME', {
-      confidence: 0.45, detectionMethod: 'DICTIONARY', userModified: true,
+      confidence: 0.45, detectionMethod: 'DICTIONARY', userModified: true, userEdited: true,
     })];
     mergeAiResults(cands, [
       { start: s, end: s + 3, originalText: '홍길동', type: 'PERSON_NAME', aiReason: 'x' },
     ], [], { text: TEXT });
 
     expect(cands[0].originalText).toBe('길동');
+  });
+
+  it('AI 탐지 중 처리/제외만 정한 후보는 넓히고 다시 미확인으로 돌린다', () => {
+    const s = TEXT.indexOf('홍길동');
+    const c = rule(s + 1, s + 3, 'PERSON_NAME', { confidence: 0.45, detectionMethod: 'DICTIONARY' });
+    setReviewState(c, REVIEW_STATES.PROCESS);
+    const r = mergeAiResults([c], [
+      { start: s, end: s + 3, originalText: '홍길동', type: 'PERSON_NAME', aiReason: 'x' },
+    ], [], { text: TEXT });
+
+    expect(c.originalText).toBe('홍길동');
+    expect(c.reviewState).toBe(REVIEW_STATES.PENDING);
+    expect(c.aiReopened).toBe(true);
+    expect(r.reopened).toEqual([c]);
   });
 });
 

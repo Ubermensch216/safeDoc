@@ -37,7 +37,10 @@ export function buildAiAudit(aiStats) {
   };
 }
 
-export function buildSummary({ session, applied, startedAt, finishedAt, resultName, aiStats = null }) {
+export function buildSummary({
+  session, applied, startedAt, finishedAt, resultName, aiStats = null,
+  preset = 'external', legalBasis = 'PIPA_3', hygiene = null,
+}) {
   const typeCounts = {};
   const actionCounts = {};
   for (const c of applied) {
@@ -65,10 +68,18 @@ export function buildSummary({ session, applied, startedAt, finishedAt, resultNa
     manuallyAddedCount: session.manuallyAddedCount,
     aiAddedCount: session.candidates.filter((c) => c.aiOnly).length,
     aiDisputedCount: session.candidates.filter((c) => c.aiDisputed).length,
+    // 묶음 확인·허용 목록·이전 문서 이어받기는 사람이 하나씩 누르지 않은 판단이므로 따로 센다
+    bulkConfirmedCount: session.candidates.filter((c) => c.bulkConfirmed).length,
+    allowListedCount: session.candidates.filter((c) => c.allowListed).length,
+    carriedOverCount: session.candidates.filter((c) => c.carriedOver).length,
     unprocessedCount: Math.max(0, selectedButSkipped),
     typeCounts,
     actionCounts,
     ai: buildAiAudit(aiStats),
+    preset,
+    legalBasis,
+    // 결과 파일 위생: 숨은 정보 점검표(원문 없음)와 재검사 결과
+    hygiene,
   };
 }
 
