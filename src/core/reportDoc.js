@@ -69,7 +69,7 @@ export function buildReportHwpx(summary) {
     { type: 'p', text: '3. 숨은 정보 점검', style: 'bold' },
     ...(s.hiddenRows.length
       ? [{ type: 'table', headers: ['영역', '개수', '처리'], rows: s.hiddenRows, widths: [3, 1, 2] }]
-      : [{ type: 'p', text: '이 형식에는 본문 밖 숨은 정보 영역이 없습니다.' }]),
+      : [{ type: 'p', text: '이 문서에는 본문 밖 숨은 정보가 없습니다.' }]),
     { type: 'p', text: '' },
     { type: 'p', text: '4. 참고', style: 'bold' },
     ...(s.notes.length ? s.notes : ['특이 사항 없음']).map((n) => ({ type: 'p', text: `- ${n}` })),
@@ -93,7 +93,7 @@ ${tableHtml(s.counts.map((c) => c[0]), [s.counts.map((c) => c[1])])}
 <h2>2. 유형별·처리방식별 건수</h2>
 <div class="print-cols">${tableHtml(['개인정보 유형', '건수'], s.typeRows.length ? s.typeRows : [['없음', '-']])}${tableHtml(['처리방식', '건수'], s.actionRows.length ? s.actionRows : [['없음', '-']])}</div>
 <h2>3. 숨은 정보 점검</h2>
-${s.hiddenRows.length ? tableHtml(['영역', '개수', '처리'], s.hiddenRows) : '<p>이 형식에는 본문 밖 숨은 정보 영역이 없습니다.</p>'}
+${s.hiddenRows.length ? tableHtml(['영역', '개수', '처리'], s.hiddenRows) : '<p>이 문서에는 본문 밖 숨은 정보가 없습니다.</p>'}
 <h2>4. 참고</h2>
 <ul>${(s.notes.length ? s.notes : ['특이 사항 없음']).map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>
 <p class="print-foot">이 보고서에는 개인정보 원문이 들어 있지 않습니다.</p>`;

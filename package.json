@@ -14,6 +14,7 @@
     "test": "vitest run",
     "eval": "node scripts/eval.mjs",
     "testdocs": "node scripts/createAiTestDocuments.mjs",
+    "screens": "node scripts/captureScreens.mjs",
     "eval:ai": "node scripts/eval.mjs --ai",
     "serve": "powershell -NoProfile -ExecutionPolicy Bypass -File deploy/serve.ps1",
     "package": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1",

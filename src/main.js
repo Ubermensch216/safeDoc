@@ -417,7 +417,7 @@ function renderConfirmScreen() {
       + `<span class="st st-${i.status}">${escapeHtml(HIDDEN_STATUS_LABELS[i.status] || i.status)}</span></li>`).join('')
     : `<li><span class="empty">${session.parsed.format === 'pdf'
       ? 'PDF는 페이지를 그림으로 다시 만들어 글자 층·메타데이터가 남지 않습니다.'
-      : '이 형식에는 본문 밖 숨은 정보 영역이 없습니다.'}</span></li>`;
+      : '이 문서에는 본문 밖 숨은 정보가 없습니다.'}</span></li>`;
 
   $('#final-confirm').checked = false;
   $('#btn-execute').disabled = true;
