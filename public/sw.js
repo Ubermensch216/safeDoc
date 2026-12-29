@@ -4,7 +4,7 @@
 // 사용자가 올린 문서와 결과물은 네트워크를 거치지 않으므로 여기에 들어올 수 없다.
 // 다른 출처(Ollama 등) 요청은 건드리지 않는다.
 
-const CACHE = 'safedoc-v3';
+const CACHE = 'safedoc-v4';
 const CORE = ['./', 'index.html', 'manifest.webmanifest', 'icons/safedoc-192.png', 'icons/safedoc-512.png'];
 
 self.addEventListener('install', (event) => {
