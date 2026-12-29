@@ -14,9 +14,12 @@
    - 만든 곳: Google DeepMind (google/gemma-4-E2B-it)
    - 라이선스: Apache License 2.0 — 전문은 Apache-2.0.txt
      (확인한 곳: https://gemma.ai/resources/apache-2/, https://huggingface.co/google/gemma-4-E2B-it)
-   - 변경 사실: Unsloth가 GGUF 형식의 Q4_K_M으로 양자화한 파일이며, 이 프로그램은 그 파일을 고치지 않았습니다.
-     mtp-gemma-4-E2B-it.gguf는 같은 모델의 속도를 높이는 부속 파일입니다.
-   - 받은 곳: https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF
+   - 변경 사실: 아래 두 파일은 배포처가 GGUF 형식으로 변환·양자화한 것이며, 이 프로그램은 이름만 바꾸고 내용은 고치지 않았습니다.
+     gemma-4-E2B-it-ollama-6dd7ac24.gguf
+       Ollama가 배포하는 gemma4:e2b의 모델 파일 (https://ollama.com/library/gemma4:e2b)
+       함께 배포된 라이선스 원문도 Apache License 2.0입니다.
+     mtp-gemma-4-E2B-it.gguf (생성 속도를 높이는 부속 파일)
+       Unsloth 배포 (https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF)
 
 4. Microsoft Visual C++ 런타임 (engine\msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll)
    - Visual Studio의 재배포 가능 파일이며 Microsoft 소프트웨어 사용 조건을 따릅니다.

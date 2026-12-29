@@ -7,7 +7,9 @@
 
     엔진과 모델은 저장소에 없다. 아래 세 파일을 미리 받아 둔다(해시를 대조한 뒤에만 쓴다).
         desktop\vendor\zip\llama-b13791-bin-win-cpu-x64.zip
-        desktop\vendor\models\gemma-4-E2B-it-Q4_K_M.gguf
+        desktop\vendor\models\gemma-4-E2B-it-ollama-6dd7ac24.gguf
+            (Ollama gemma4:e2b의 모델 파일. `ollama pull gemma4:e2b` 뒤
+             %USERPROFILE%\.ollama\models\blobs\sha256-6dd7ac24... 를 이 이름으로 복사한다)
         desktop\vendor\models\mtp-gemma-4-E2B-it.gguf    (초안 모델: 생성 속도를 약 2배로 높인다)
 
     사용:
@@ -33,9 +35,9 @@ $vendor = @(
     @{ Path = 'desktop\vendor\zip\llama-b13791-bin-win-cpu-x64.zip'
        Hash = '6a8ebb9ff26303a1d1516026c5b41f7d6db43658968a5edc743eacb748d2baf4'
        Url  = 'https://github.com/ggml-org/llama.cpp/releases/download/b13791/llama-b13791-bin-win-cpu-x64.zip' },
-    @{ Path = 'desktop\vendor\models\gemma-4-E2B-it-Q4_K_M.gguf'
-       Hash = '740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8'
-       Url  = 'https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q4_K_M.gguf' },
+    @{ Path = 'desktop\vendor\models\gemma-4-E2B-it-ollama-6dd7ac24.gguf'
+       Hash = '6dd7ac24fe13a238898e16e253ebc7a72fa27fb83f2658c2f6c241df3af5937d'
+       Url  = 'https://ollama.com/library/gemma4:e2b (ollama pull 뒤 .ollama\models\blobs 에서 같은 해시의 파일을 복사)' },
     @{ Path = 'desktop\vendor\models\mtp-gemma-4-E2B-it.gguf'
        Hash = '9eba819938efccfd6044f8af84e3bbfddc639a2bcf32ebc36420e6a649191919'
        Url  = 'https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/mtp-gemma-4-E2B-it.gguf' }

@@ -3,6 +3,7 @@
   "-c", "8192",
   "-np", "1",
   "--reasoning", "off",
+  "--chat-template", "{{ bos_token }}{% for m in messages %}{{ '<|turn>' + m.role + '\\n' + (m.content | trim) + '<turn|>\\n' }}{% endfor %}{% if add_generation_prompt %}{{ '<|turn>model\\n' }}{% endif %}",
   "--prompt-hints", "off",
   "--no-ui",
   "--no-slots",

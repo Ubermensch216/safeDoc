@@ -128,6 +128,9 @@ describe('기본 엔진', () => {
     const after = (flag) => args[args.indexOf(flag) + 1];
     expect(after('-c')).toBe(String(NUM_CTX));
     expect(after('--reasoning')).toBe('off');
+    // 생각 구간(<|channel>)이 없는 Gemma 4 템플릿이어야 첫 글자부터 스키마가 강제된다
+    expect(after('--chat-template')).toMatch(/<\|turn>model\\n/);
+    expect(after('--chat-template')).not.toContain('channel');
     expect(after('--host')).toBe('127.0.0.1');
   });
 });

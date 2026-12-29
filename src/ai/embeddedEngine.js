@@ -2,6 +2,8 @@
 //
 // 프롬프트·스키마·잘림 복구·오류 분류는 ollamaClient.js의 것을 그대로 쓰고, 요청·응답 모양만 바꾼다.
 // 컨텍스트 창·thinking 끔·127.0.0.1 고정은 엔진 실행 옵션(desktop/engine-args.json)에 있다.
+// 대화 템플릿을 거기서 따로 주는 이유: 모델에 든 템플릿을 쓰면 --reasoning off여도 JSON 앞에 '생각'을 쓰는 일이 있다.
+// 넣은 템플릿은 원래 것과 같은 입력을 만들고, 생각 구간만 없어 첫 글자부터 스키마가 강제된다.
 
 import { detectChunk, verifyChunk } from './ollamaClient.js';
 import { engineStatus, engineChat } from '../platform/desktop.js';

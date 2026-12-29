@@ -173,7 +173,7 @@ npm run eval:ai    # 규칙 vs 규칙+AI 비교 평가 (Ollama 필요)
 npm run testdocs   # test/documents/ 시험 문서 6종 재생성
 npm run eval:ai -- --engine <폴더>  # Ollama 대신 내장 엔진으로 평가 (engine\, models\ 가 있는 폴더)
 npm run package    # 폐쇄망 배포용 ZIP 생성 (release/)
-npm run package:desktop  # Ollama가 필요 없는 데스크톱 폴더 조립 (release/, 약 3GB, Rust 필요)
+npm run package:desktop  # Ollama가 필요 없는 데스크톱 폴더 조립 (release/, 약 3.4GB, Rust 필요)
 npm run ocr:assets # 글자 인식 엔진·PDF 그림 해독기를 public/로 복사 (dev·build 전에 자동 실행)
 npm run desktop:build  # Tauri 데스크톱 껍데기 빌드 (Rust 필요, desktop/)
 npm run screens    # README 화면 캡처 재촬영 (deploy/serve.ps1 -Port 8091 실행 후)
