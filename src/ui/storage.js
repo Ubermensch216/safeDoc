@@ -2,6 +2,7 @@
 
 import { ACTION_LABELS } from '../detect/types.js';
 import { DEFAULT_ENDPOINT, DEFAULT_MODEL } from '../ai/ollamaClient.js';
+import { hasEmbeddedEngine } from '../platform/desktop.js';
 
 const POLICY_STORAGE_KEY = 'safedoc-type-policies';
 const AI_STORAGE_KEY = 'safedoc-ai-settings';
@@ -54,7 +55,7 @@ export function saveStoredPreset(key) {
 }
 
 export function defaultAiSettings() {
-  return { enabled: true, backend: 'ollama', endpoint: DEFAULT_ENDPOINT, model: DEFAULT_MODEL };
+  return { enabled: true, backend: hasEmbeddedEngine() ? 'embedded' : 'ollama', endpoint: DEFAULT_ENDPOINT, model: DEFAULT_MODEL };
 }
 
 export function loadStoredPolicies(typePolicies) {
@@ -86,7 +87,9 @@ export function loadStoredAiSettings() {
   const defaults = defaultAiSettings();
   try {
     const raw = localStorage.getItem(AI_STORAGE_KEY);
-    return raw ? { ...defaults, ...JSON.parse(raw) } : defaults;
+    const settings = raw ? { ...defaults, ...JSON.parse(raw) } : defaults;
+    // 동봉본에서 저장한 설정을 엔진이 없는 실행본이 읽을 수 있다
+    return settings.backend === 'embedded' ? { ...settings, backend: defaults.backend } : settings;
   } catch {
     return defaults;
   }

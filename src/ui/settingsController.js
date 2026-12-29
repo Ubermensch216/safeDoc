@@ -4,7 +4,7 @@
 
 import { PII_TYPES, ACTION_LABELS } from '../detect/types.js';
 import { DEFAULT_ENDPOINT, DEFAULT_MODEL } from '../ai/ollamaClient.js';
-import { getBackend, AI_BACKENDS } from '../ai/backend.js';
+import { getBackend, selectableBackends } from '../ai/backend.js';
 import { previewReplacement } from '../core/deidentify.js';
 import { $, $$, toast, escapeHtml } from './dom.js';
 import {
@@ -63,6 +63,12 @@ export function createSettingsController({ session, onPoliciesChanged, onAiSetti
     $('#ai-backend').value = aiSettings.backend || 'ollama';
     $('#ai-endpoint').value = aiSettings.endpoint;
     $('#ai-model').value = aiSettings.model;
+    syncAdvancedVisibility();
+  }
+
+  // 엔진 주소·모델 이름은 내장 AI에서는 쓰지 않는다
+  function syncAdvancedVisibility() {
+    $('.advanced-settings').hidden = aiSettings.backend === 'embedded';
   }
 
   function renderPolicyList() {
@@ -188,11 +194,12 @@ export function createSettingsController({ session, onPoliciesChanged, onAiSetti
       onPoliciesChanged();
     });
 
-    $('#ai-backend').innerHTML = Object.entries(AI_BACKENDS)
+    $('#ai-backend').innerHTML = selectableBackends()
       .map(([k, label]) => `<option value="${k}">${escapeHtml(label)}</option>`).join('');
     $('#ai-backend').value = aiSettings.backend || 'ollama';
     $('#ai-backend').addEventListener('change', (e) => {
       aiSettings.backend = e.target.value;
+      syncAdvancedVisibility();
       saveStoredAiSettings(aiSettings);
       onAiSettingsChanged();
     });
@@ -216,13 +223,18 @@ export function createSettingsController({ session, onPoliciesChanged, onAiSetti
       const out = $('#ai-test-result');
       out.className = 'test-result';
       out.textContent = '확인 중…';
-      const result = await getBackend(aiSettings.backend).checkAvailability(aiSettings);
+      const result = await getBackend(aiSettings.backend).checkAvailability(aiSettings, {
+        onLoading: () => { out.textContent = 'AI를 준비하고 있습니다. 1분쯤 걸릴 수 있습니다.'; },
+      });
       if (result.models?.length) {
         $('#ai-model-list').innerHTML = result.models.map((m) => `<option value="${escapeHtml(m)}"></option>`).join('');
       }
       if (result.available) {
         out.className = 'test-result ok';
-        out.textContent = aiSettings.backend === 'chrome' ? '사용 가능 — 크롬 내장 AI' : `연결됨 — Ollama ${result.version} · ${aiSettings.model}`;
+        out.textContent = {
+          chrome: '사용 가능 — 크롬 내장 AI',
+          embedded: `사용 가능 — 내장 AI · ${result.model}`,
+        }[aiSettings.backend] || `연결됨 — Ollama ${result.version} · ${aiSettings.model}`;
       } else {
         out.className = 'test-result bad';
         out.textContent = result.message || '연결할 수 없습니다.';

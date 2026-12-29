@@ -2751,6 +2751,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 name = "safedoc"
 version = "1.1.0"
 dependencies = [
+ "getrandom 0.3.4",
  "percent-encoding",
  "serde",
  "serde_json",
@@ -2758,6 +2759,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-single-instance",
  "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

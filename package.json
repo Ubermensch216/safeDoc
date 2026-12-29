@@ -18,7 +18,8 @@
     "eval:ai": "node scripts/eval.mjs --ai",
     "serve": "powershell -NoProfile -ExecutionPolicy Bypass -File deploy/serve.ps1",
     "package": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1",
-    "desktop:build": "cd desktop && cargo tauri build --no-bundle"
+    "desktop:build": "cd desktop && cargo tauri build --no-bundle",
+    "package:desktop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-desktop.ps1"
   },
   "devDependencies": {
     "subset-font": "^2.5.0",

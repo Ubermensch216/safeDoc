@@ -1,15 +1,18 @@
 // safeDoc 데스크톱 셸 (보고서 4장 권고 2안: 설치 없이 실행되는 exe)
 //
-// 화면은 웹 배포판(dist/)을 그대로 쓴다. 셸이 더하는 것은 세 가지뿐이다.
+// 화면은 웹 배포판(dist/)을 그대로 쓴다. 셸이 더하는 것은 네 가지뿐이다.
 //  1) 파일 탐색기에서 넘겨받은 문서 열기 (명령줄 인자, 오른쪽 클릭 메뉴, 이미 떠 있는 창으로 전달)
 //  2) 결과를 원본 옆 폴더에 저장 (원본 덮어쓰기 금지, 같은 이름이 있으면 번호를 붙임)
 //  3) 로컬 Ollama 중계 — 웹뷰 출처(http://tauri.localhost)는 Ollama 기본 허용 목록에 없어서
 //     localhost:11434 로 가는 요청만 셸이 대신 보낸다. 다른 주소는 거부한다.
+//  4) 내장 AI 엔진 — 실행 파일 옆 engine\, models\ 가 있으면 함께 띄우고 함께 끝낸다 (engine.rs)
 //
 // 네트워크·파일 권한을 웹뷰에 열지 않고, 아래 명령만 노출한다.
 // 넘겨받지 않은 파일은 읽을 수 없고, 결과는 넘겨받은 원본의 폴더에만 쓸 수 있다.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod engine;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -127,7 +130,7 @@ fn save_beside(request: Request, launch: State<Launch>) -> Result<String, String
 }
 
 #[derive(Serialize)]
-struct ProxyResponse {
+pub(crate) struct ProxyResponse {
     status: u16,
     body: String,
 }
@@ -220,8 +223,23 @@ fn main() {
                 let _ = app.emit("launch-files", names);
             }
         }))
+        // 화면이 뜨기 전에 내장 엔진 배포본인지 알려 준다 (AI 엔진 기본값을 정하는 데 쓴다)
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("bundled-engine")
+                .js_init_script(format!("window.__SAFEDOC_ENGINE__ = {};", engine::bundled()))
+                .build(),
+        )
         .manage(launch)
-        .invoke_handler(tauri::generate_handler![take_launch_files, read_launch_file, save_beside, ollama_request])
+        .manage(engine::Engine::default())
+        .invoke_handler(tauri::generate_handler![
+            take_launch_files,
+            read_launch_file,
+            save_beside,
+            ollama_request,
+            engine::engine_status,
+            engine::engine_chat,
+            engine::engine_cancel
+        ])
         .run(tauri::generate_context!())
         .expect("safeDoc 창을 열지 못했습니다");
 }

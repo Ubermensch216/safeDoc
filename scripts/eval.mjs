@@ -3,6 +3,7 @@
 //   node scripts/eval.mjs              규칙만 측정 (AI 불필요, 빠름)
 //   node scripts/eval.mjs --ai         AI까지 포함해 비교
 //   node scripts/eval.mjs --ai --case 03
+//   node scripts/eval.mjs --ai --engine <폴더>   Ollama 대신 내장 엔진 (engine\, models\ 가 있는 폴더)
 //
 // 실제 모델을 호출하므로 CI 대상이 아니다. 수동으로 실행한다.
 // 기준선 없이 AI를 붙이면 개선인지 악화인지 알 수 없다.
@@ -13,7 +14,10 @@ import { dirname, join } from 'node:path';
 import { detectAll, resetIdCounter } from '../src/detect/engine.js';
 import { runAiDetection } from '../src/ai/aiDetect.js';
 import { resetAiIdCounter } from '../src/ai/merge.js';
-import { checkAvailability, DEFAULT_MODEL } from '../src/ai/ollamaClient.js';
+import { DEFAULT_ENDPOINT, DEFAULT_MODEL } from '../src/ai/ollamaClient.js';
+import { getBackend } from '../src/ai/backend.js';
+import { createEmbeddedBackend } from '../src/ai/embeddedEngine.js';
+import { startEngine } from './engineProcess.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const CASES = JSON.parse(readFileSync(join(here, '../test/fixtures/eval/cases.json'), 'utf8'));
@@ -22,6 +26,7 @@ const args = process.argv.slice(2);
 const useAi = args.includes('--ai');
 const onlyCase = args.includes('--case') ? args[args.indexOf('--case') + 1] : null;
 const model = args.includes('--model') ? args[args.indexOf('--model') + 1] : DEFAULT_MODEL;
+const engineDir = args.includes('--engine') ? args[args.indexOf('--engine') + 1] : null;
 
 const C = {
   dim: (s) => `\x1b[2m${s}\x1b[0m`,
@@ -82,19 +87,29 @@ const pct = (n) => `${(n * 100).toFixed(1)}%`;
 async function main() {
   const cases = CASES.cases.filter((c) => !onlyCase || c.id.startsWith(onlyCase));
 
+  let backend = getBackend('ollama');
+  let engine = null;
   if (useAi) {
-    const avail = await checkAvailability({ model });
+    const startedAt = Date.now();
+    if (engineDir) {
+      engine = await startEngine(engineDir);
+      backend = createEmbeddedBackend({ ...engine, pollMs: 100 });
+    }
+    const avail = await backend.checkAvailability({ endpoint: DEFAULT_ENDPOINT, model });
     if (!avail.available) {
       console.error(C.red(`AI를 사용할 수 없습니다: ${avail.message}`));
-      console.error(C.dim('Ollama를 실행하고 `ollama pull ' + model + '` 을 확인하십시오.'));
+      if (!engineDir) console.error(C.dim('Ollama를 실행하고 `ollama pull ' + model + '` 을 확인하십시오.'));
       process.exit(1);
     }
-    console.log(C.dim(`모델 ${model} · Ollama ${avail.version}`));
+    console.log(C.dim(engineDir
+      ? `${backend.modelId()} · 첫 로딩 ${((Date.now() - startedAt) / 1000).toFixed(1)}초 · 메모리 ${engine.memory()}`
+      : `모델 ${model} · Ollama ${avail.version}`));
   }
 
   const ruleResults = [];
   const aiResults = [];
   let totalMs = 0;
+  let incomplete = 0;
 
   console.log('');
   console.log(C.bold('사례별 결과'));
@@ -113,7 +128,8 @@ async function main() {
     if (useAi) {
       const merged = detectAll(tc.text, 'body', []);
       const t0 = Date.now();
-      await runAiDetection({ text: tc.text }, merged, { model });
+      const stats = await runAiDetection({ text: tc.text }, merged, { model, backend });
+      if (!stats.completed || stats.failedVerifications > 0) incomplete += 1;
       ms = Date.now() - t0;
       totalMs += ms;
       aiScore = score(merged, tc);
@@ -162,7 +178,8 @@ async function main() {
 
   if (useAi) {
     console.log('');
-    console.log(C.dim(`AI 총 소요 ${(totalMs / 1000).toFixed(1)}초 · 사례당 평균 ${(totalMs / cases.length / 1000).toFixed(1)}초`));
+    console.log(C.dim(`AI 총 소요 ${(totalMs / 1000).toFixed(1)}초 · 사례당 평균 ${(totalMs / cases.length / 1000).toFixed(1)}초 · 응답 실패가 있던 사례 ${incomplete}건`));
+    if (engine) console.log(C.dim(`측정 뒤 메모리 ${engine.memory()}`));
     const a = aggregate(aiResults);
     console.log('');
     if (a.recall > r.recall) {
@@ -177,4 +194,4 @@ async function main() {
   console.log('');
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+main().then(() => process.exit(0)).catch((e) => { console.error(e); process.exit(1); });

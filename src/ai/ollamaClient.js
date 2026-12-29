@@ -124,6 +124,45 @@ export function salvageArray(content, key) {
   return items;
 }
 
+// 엔진마다 다른 요청·응답 모양. 내장 엔진은 embeddedEngine.js에 있다.
+const ollamaWire = {
+  send: ({ systemPrompt, userMessage, schema, numPredict, numCtx, endpoint, model }, signal) => aiFetch(`${endpoint}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model,
+      stream: false,
+      // thinking 지원 모델이므로 명시적으로 끈다 — 지연만 늘고 이 작업에는 도움이 되지 않는다
+      think: false,
+      format: schema,
+      // 7.2GB 모델을 청크마다 재로딩하면 사용할 수 없는 수준이 된다
+      keep_alive: '10m',
+      options: {
+        // 기본값이 1이다. 감사 대상 도구이므로 반드시 0으로 고정한다.
+        temperature: 0,
+        top_p: 1,
+        num_ctx: numCtx,
+        num_predict: numPredict,
+      },
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userMessage },
+      ],
+    }),
+    signal,
+  }),
+  read: (payload) => ({
+    content: payload?.message?.content,
+    // done_reason이 length이면 모델이 끝까지 쓰지 못하고 잘렸다 (출력 상한 또는 컨텍스트 소진)
+    truncated: payload?.done_reason === 'length',
+    metrics: {
+      totalDurationMs: Math.round((payload?.total_duration || 0) / 1e6),
+      promptTokens: payload?.prompt_eval_count || 0,
+      outputTokens: payload?.eval_count || 0,
+    },
+  }),
+};
+
 // 구조화 출력 요청 공통 처리
 // arrayKey: 결과 배열의 이름. 출력이 잘렸을 때 완성된 항목만 건지는 데 쓴다.
 async function chatJson(systemPrompt, userMessage, schema, {
@@ -133,37 +172,12 @@ async function chatJson(systemPrompt, userMessage, schema, {
   numCtx = NUM_CTX,
   numPredict = DETECT_NUM_PREDICT,
   arrayKey = null,
+  wire = ollamaWire,
 } = {}) {
-  const body = {
-    model,
-    stream: false,
-    // thinking 지원 모델이므로 명시적으로 끈다 — 지연만 늘고 이 작업에는 도움이 되지 않는다
-    think: false,
-    format: schema,
-    // 7.2GB 모델을 청크마다 재로딩하면 사용할 수 없는 수준이 된다
-    keep_alive: '10m',
-    options: {
-      // 기본값이 1이다. 감사 대상 도구이므로 반드시 0으로 고정한다.
-      temperature: 0,
-      top_p: 1,
-      num_ctx: numCtx,
-      num_predict: numPredict,
-    },
-    messages: [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userMessage },
-    ],
-  };
-
-  const { signal: reqSignal, cleanup } = withTimeout(signal, REQUEST_TIMEOUT_MS);
+  const { signal: reqSignal, cleanup } = withTimeout(signal, wire.timeoutMs || REQUEST_TIMEOUT_MS);
   let res;
   try {
-    res = await aiFetch(`${endpoint}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: reqSignal,
-    });
+    res = await wire.send({ systemPrompt, userMessage, schema, numPredict, numCtx, endpoint, model }, reqSignal);
   } catch (e) {
     cleanup();
     if (e instanceof AiError) throw e;
@@ -175,7 +189,7 @@ async function chatJson(systemPrompt, userMessage, schema, {
   if (!res.ok) {
     let detail = '';
     try { detail = await res.text(); } catch { /* 본문이 없어도 상태 코드로 판단한다 */ }
-    if (/context length|longer than the context|exceeds? (the )?context/i.test(detail)) {
+    if (/context length|longer than the context|exceeds? (the )?context|exceed_context_size/i.test(detail)) {
       throw new AiError('overflow', '구간이 AI 입력 한도를 넘었습니다.');
     }
     throw new AiError('response', `AI 엔진이 오류를 반환했습니다. (HTTP ${res.status})`);
@@ -188,13 +202,10 @@ async function chatJson(systemPrompt, userMessage, schema, {
     throw new AiError('response', 'AI 응답을 해석하지 못했습니다.');
   }
 
-  const content = payload?.message?.content;
+  const { content, truncated, metrics } = wire.read(payload);
   if (typeof content !== 'string') {
     throw new AiError('response', 'AI 응답 형식이 올바르지 않습니다.');
   }
-
-  // done_reason이 length이면 모델이 끝까지 쓰지 못하고 잘렸다 (출력 상한 또는 컨텍스트 소진)
-  const truncated = payload.done_reason === 'length';
 
   let parsed;
   try {
@@ -209,15 +220,7 @@ async function chatJson(systemPrompt, userMessage, schema, {
     }
   }
 
-  return {
-    data: parsed,
-    truncated,
-    metrics: {
-      totalDurationMs: Math.round((payload.total_duration || 0) / 1e6),
-      promptTokens: payload.prompt_eval_count || 0,
-      outputTokens: payload.eval_count || 0,
-    },
-  };
+  return { data: parsed, truncated, metrics };
 }
 
 // 1단계: 규칙 결과를 보여주지 않고 백지 상태로 탐지한다.

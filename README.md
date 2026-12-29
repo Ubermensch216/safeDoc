@@ -126,7 +126,7 @@
 
 오른쪽 위 톱니바퀴를 누르면 팝업이 열립니다. 바깥을 누르거나 `Esc`를 누르면 닫힙니다.
 
-- **AI 엔진**: Ollama 또는 크롬 내장 AI 선택, 연결 상태 확인, AI 추가 탐지 사용 여부, 고급 설정(엔진 주소·모델).
+- **AI 엔진**: 내장 AI(데스크톱 앱에 엔진을 함께 넣은 경우 기본)·Ollama·크롬 내장 AI 선택, 연결 상태 확인, AI 추가 탐지 사용 여부, 고급 설정(엔진 주소·모델).
 - **기본값 복원**: 처리 정책, AI 설정, 사용자 규칙, 허용·거부 목록, 문서 용도를 모두 처음 상태로 되돌립니다.
 
 처리 정책·AI 설정·규칙·목록은 이 PC의 브라우저에 자동 저장됩니다. 허용·거부 목록에 직접 넣은 값 말고는 개인정보 원문을 저장하지 않습니다.
@@ -171,7 +171,9 @@ npm test           # Vitest 단위 테스트
 npm run eval       # 규칙 단독 탐지 정확도 평가
 npm run eval:ai    # 규칙 vs 규칙+AI 비교 평가 (Ollama 필요)
 npm run testdocs   # test/documents/ 시험 문서 6종 재생성
+npm run eval:ai -- --engine <폴더>  # Ollama 대신 내장 엔진으로 평가 (engine\, models\ 가 있는 폴더)
 npm run package    # 폐쇄망 배포용 ZIP 생성 (release/)
+npm run package:desktop  # Ollama가 필요 없는 데스크톱 폴더 조립 (release/, 약 3GB, Rust 필요)
 npm run ocr:assets # 글자 인식 엔진·PDF 그림 해독기를 public/로 복사 (dev·build 전에 자동 실행)
 npm run desktop:build  # Tauri 데스크톱 껍데기 빌드 (Rust 필요, desktop/)
 npm run screens    # README 화면 캡처 재촬영 (deploy/serve.ps1 -Port 8091 실행 후)

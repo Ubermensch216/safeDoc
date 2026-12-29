@@ -1,0 +1,12 @@
+[
+  "--host", "127.0.0.1",
+  "-c", "8192",
+  "-np", "1",
+  "--reasoning", "off",
+  "--prompt-hints", "off",
+  "--no-ui",
+  "--no-slots",
+  "--offline",
+  "--cors-origins", "localhost",
+  "--log-disable"
+]

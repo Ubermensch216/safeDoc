@@ -1,6 +1,7 @@
 // AI 엔진 추상화 (보고서 P3) — 같은 2단계 탐지(백지 탐지 → 오탐 검증)를 여러 엔진으로 돌린다.
 //
-// - ollama: 이 PC의 Ollama (기본). http://localhost 로 열어야 쓸 수 있다.
+// - embedded: 데스크톱 앱에 동봉한 엔진과 모델(llama.cpp). 동봉본이 있으면 기본이고, 그 밖에서는 고를 수 없다.
+// - ollama: 이 PC의 Ollama (동봉본이 없을 때 기본). http://localhost 로 열어야 쓸 수 있다.
 // - chrome: 크롬에 내장된 온디바이스 모델(Prompt API, Gemini Nano). 설치 없이 쓰며 https에서도 된다.
 //   문서가 PC 밖으로 나가지 않는다는 점은 같다. 다만 모델이 작아 정확도는 Ollama보다 낮을 수 있으므로
 //   어느 엔진으로 검사했는지를 처리 기록에 남긴다.
@@ -13,16 +14,25 @@ import {
   VERIFY_SYSTEM_PROMPT, VERIFY_SCHEMA, buildVerifyMessage,
 } from './prompt.js';
 import { salvageArray } from './ollamaClient.js';
+import { createEmbeddedBackend } from './embeddedEngine.js';
+import { hasEmbeddedEngine } from '../platform/desktop.js';
 
 export const AI_BACKENDS = {
+  embedded: '내장 AI (설치 불필요)',
   ollama: 'Ollama (이 PC의 AI 엔진)',
   chrome: '크롬 내장 AI (설치 불필요)',
 };
+
+/** 지금 환경에서 고를 수 있는 엔진 [종류, 이름] 목록 */
+export function selectableBackends() {
+  return Object.entries(AI_BACKENDS).filter(([kind]) => kind !== 'embedded' || hasEmbeddedEngine());
+}
 
 const ollamaBackend = {
   kind: 'ollama',
   needsLocalHttp: true,
   label: (settings) => settings.model,
+  modelId: (settings) => settings.model,
   checkAvailability: (settings) => ollamaAvailability({ endpoint: settings.endpoint, model: settings.model }),
   detectChunk: ollamaDetect,
   verifyChunk: ollamaVerify,
@@ -89,6 +99,7 @@ const chromeBackend = {
   kind: 'chrome',
   needsLocalHttp: false,
   label: () => '크롬 내장 AI',
+  modelId: () => 'chrome-built-in',
   checkAvailability: () => chromeAvailability(),
   async detectChunk(chunkText, options = {}) {
     const { data, truncated } = await chromeJson(DETECT_SYSTEM_PROMPT, buildDetectMessage(chunkText), DETECT_SCHEMA, 'items', options);
@@ -101,6 +112,9 @@ const chromeBackend = {
   },
 };
 
+const embeddedBackend = createEmbeddedBackend();
+
 export function getBackend(kind) {
+  if (kind === 'embedded') return embeddedBackend;
   return kind === 'chrome' ? chromeBackend : ollamaBackend;
 }

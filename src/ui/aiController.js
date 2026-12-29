@@ -24,6 +24,8 @@ export class AiController {
     this.availability = { available: false, reason: 'unknown' };
     // AI 탐지 진행 중 여부. 이 동안에도 사람은 검토를 계속할 수 있다.
     this.phaseActive = false;
+    this.refreshSeq = 0;
+    this.refreshing = null;
   }
 
   // AI 탐지 시작: 검토 단계 위에 진행 표시를 띄운다. 화면은 잠그지 않는다.
@@ -74,7 +76,15 @@ export class AiController {
     if (summary) summary.dataset.state = state;
   }
 
-  async refreshAvailability() {
+  // 내장 AI는 준비에 시간이 걸려 확인이 겹칠 수 있다. 마지막 확인만 화면에 반영하고,
+  // 앞선 확인을 기다리던 쪽도 마지막 결과를 받는다.
+  refreshAvailability() {
+    this.refreshSeq += 1;
+    this.refreshing = this.#refresh(this.refreshSeq);
+    return this.refreshing;
+  }
+
+  async #refresh(seq) {
     const settings = this.getSettings();
     const backend = getBackend(settings.backend);
     // https로 열린 경우(GitHub Pages 등)에는 로컬 엔진(Ollama)에 접근할 수 없다. 크롬 내장 AI는 된다.
@@ -90,7 +100,17 @@ export class AiController {
     }
 
     this.setBadge('busy', 'AI 확인 중…');
-    this.availability = await backend.checkAvailability(settings);
+    const isStale = () => seq !== this.refreshSeq;
+    const availability = await backend.checkAvailability(settings, {
+      isStale,
+      onLoading: () => {
+        if (isStale()) return;
+        this.setBadge('busy', 'AI 준비 중…');
+        if (this.phaseActive) $('#ai-status-text').textContent = 'AI를 준비하고 있습니다. 1분쯤 걸릴 수 있습니다.';
+      },
+    });
+    if (isStale()) { await this.refreshing; return; }
+    this.availability = availability;
     if (this.availability.available) this.setBadge('on', `AI 준비됨 · ${backend.label(settings)}`);
     else if (this.availability.reason === 'model') this.setBadge('off', '모델 없음');
     else this.setBadge('off', 'AI 엔진 꺼짐');
@@ -123,7 +143,7 @@ export class AiController {
     const run = this.lifecycle.begin();
     this.#enterPhase();
     const initialStats = createAiStats(parsed.text, {
-      model: settings.model,
+      model: getBackend(settings.backend).modelId(settings),
       maxChunks: DEFAULT_MAX_CHUNKS,
     });
     const promise = this.#performPass(run, parsed, candidates, initialStats);
@@ -132,10 +152,21 @@ export class AiController {
 
   async #performPass(run, parsed, candidates, initialStats) {
     const settings = this.getSettings();
-    await this.refreshAvailability();
+    const controller = new AbortController();
+    this.lifecycle.attachController(run, controller);
+    // 준비를 기다리는 중에도 중단할 수 있어야 한다
+    await Promise.race([
+      this.refreshAvailability(),
+      new Promise((resolve) => { controller.signal.addEventListener('abort', resolve, { once: true }); }),
+    ]);
     if (!this.lifecycle.isCurrent(run)) {
-      initialStats.stopReason = 'aborted';
-      return initialStats;
+      const { length } = parsed.text;
+      return {
+        ...initialStats,
+        stopReason: 'aborted',
+        uncoveredRanges: [{ start: 0, end: length, reason: 'aborted' }],
+        uncoveredChars: length,
+      };
     }
     if (!this.availability.available) {
       if (this.availability.reason && this.availability.reason !== 'disabled') {
@@ -160,13 +191,6 @@ export class AiController {
       }
     }
 
-    const controller = new AbortController();
-    this.lifecycle.attachController(run, controller);
-    if (!this.lifecycle.isCurrent(run)) {
-      initialStats.stopReason = 'aborted';
-      return initialStats;
-    }
-
     this.setBadge('busy', 'AI 탐지 중…');
     this.#updateProgress(0, Math.min(chunkCount, DEFAULT_MAX_CHUNKS), 0);
 
@@ -174,7 +198,7 @@ export class AiController {
       const backend = getBackend(settings.backend);
       const completedStats = await runAiDetection(parsed, candidates, {
         endpoint: settings.endpoint,
-        model: backend.kind === 'chrome' ? 'chrome-built-in' : settings.model,
+        model: backend.modelId(settings),
         backend,
         signal: controller.signal,
         onChunkMerged: ({ index, total, added, reopened = [], stats }) => {
