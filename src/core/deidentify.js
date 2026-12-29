@@ -41,7 +41,7 @@ export function maskPartial(type, text) {
     }
     case 'EMAIL': {
       // example@domain.com → ex*****@domain.com
-      const at = text.indexOf('@');
+      const at = text.search(/@|[ \t]*[[(]at[\])]/i); // 기호를 바꿔 쓴 name[at]example[dot]com 포함
       if (at <= 2) return '*'.repeat(Math.max(at, 1)) + text.slice(at);
       return text.slice(0, 2) + '*'.repeat(at - 2) + text.slice(at);
     }

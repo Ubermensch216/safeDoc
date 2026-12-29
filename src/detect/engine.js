@@ -12,7 +12,7 @@ import { detectName } from './rules/name.js';
 import { detectAddress } from './rules/address.js';
 import { getContext } from './rules/helpers.js';
 
-export const RULE_VERSION = '1.0.0';
+export const RULE_VERSION = '1.1.0';
 
 // 유효성 검증이 있는 정형정보 유형 (중첩 처리 우선순위용)
 export const STRUCTURED_TYPES = new Set([
