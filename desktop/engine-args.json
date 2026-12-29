@@ -2,6 +2,7 @@
   "--host", "127.0.0.1",
   "-c", "8192",
   "-np", "1",
+  "--no-cache-prompt",
   "--reasoning", "off",
   "--chat-template", "{{ bos_token }}{% for m in messages %}{{ '<|turn>' + m.role + '\\n' + (m.content | trim) + '<turn|>\\n' }}{% endfor %}{% if add_generation_prompt %}{{ '<|turn>model\\n' }}{% endif %}",
   "--prompt-hints", "off",

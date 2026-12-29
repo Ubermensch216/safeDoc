@@ -132,5 +132,7 @@ describe('기본 엔진', () => {
     expect(after('--chat-template')).toMatch(/<\|turn>model\\n/);
     expect(after('--chat-template')).not.toContain('channel');
     expect(after('--host')).toBe('127.0.0.1');
+    // 앞 요청의 캐시를 이어 쓰면 온도 0이어도 같은 문서의 탐지 결과가 달라진다
+    expect(args).toContain('--no-cache-prompt');
   });
 });
