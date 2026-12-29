@@ -23,3 +23,13 @@
 
 4. Microsoft Visual C++ 런타임 (engine\msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll)
    - Visual Studio의 재배포 가능 파일이며 Microsoft 소프트웨어 사용 조건을 따릅니다.
+
+5. safeDoc.exe 안의 공개 소프트웨어 (화면과 문서 처리)
+   - pdf.js 6.2.108 — Apache License 2.0 (https://mozilla.github.io/pdf.js/)
+     함께 든 그림 해독기 JBIG2·OpenJPEG·qcms의 고지는 pdfjs-dist 배포본의 wasm 폴더에 있습니다.
+   - tesseract.js 5.1.1, tesseract.js-core 5.1.1 — Apache License 2.0 (https://github.com/naptha/tesseract.js)
+   - 한국어·영어 글자 인식 데이터 1.0.0 — 배포 패키지 표기 MIT (https://github.com/naptha/tessdata)
+   - pdf-lib 1.17.1, @pdf-lib/fontkit 1.1.1, fflate 0.8.3 — MIT
+   - Noto Sans KR 글꼴 일부 — SIL Open Font License 1.1 (https://fonts.google.com/noto)
+   - Tauri 2.13.0과 Rust 라이브러리 — 목록은 개발 저장소의 desktop\Cargo.lock
+   이 항목은 이름과 라이선스 종류만 적은 것입니다. 각 라이선스 전문은 아직 이 폴더에 모으지 않았습니다.

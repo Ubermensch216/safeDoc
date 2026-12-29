@@ -57,10 +57,7 @@ const MOCK_AI = `(() => {
   const FOUND = [
     ['알렉산더 킴', 'PERSON_NAME', '외국인 신청인 이름'],
     ['오세훈', 'PERSON_NAME', '상담 기록의 이름'],
-    ['nguyen.nam[at]example[dot]com', 'EMAIL', '변형 표기 이메일'],
-    ['j.carter(at)sample.org', 'EMAIL', '변형 표기 이메일'],
-    ['minji dot kim (at) test.co.kr', 'EMAIL', '변형 표기 이메일'],
-    ['park_jihoon[at]partner[dot]kr', 'EMAIL', '변형 표기 이메일'],
+    ['무함마드 라시드', 'PERSON_NAME', '전보된 직원 이름'],
   ];
   window.__aiHold = false;
   window.__aiDetectCalls = 0;
@@ -210,14 +207,12 @@ async function main() {
     for (let i = 0; i < 2; i++) { await cdp.key('i'); await sleep(150); }
     await cdp.shot('02_ai.png');
 
-    // 3. 검토 — AI가 끝난 뒤, 몇 건 판단하고 AI 발견 후보를 선택
+    // 3. 검토 — AI가 끝난 뒤, 확실 묶음을 처리하고 남은 AI 발견 후보를 선택
     await cdp.eval('window.__aiHold = false');
     await cdp.until(`!document.querySelector('#workflow-steps').classList.contains('ai-running')`, 60000);
     await sleep(1200);
     await cdp.click('#btn-triage-confirm');
     await sleep(300);
-    await cdp.eval(`(() => { const row = [...document.querySelectorAll('#candidate-list > .cand')].find((r) => !r.hidden && r.classList.contains('state-pending')); row?.click(); })()`);
-    for (let i = 0; i < 2; i++) { await cdp.key('i'); await sleep(120); }
     await cdp.eval(`(() => { const row = [...document.querySelectorAll('#candidate-list > .cand')].find((r) => !r.hidden && r.classList.contains('state-pending') && /AI/.test(r.textContent)); row?.click(); })()`);
     await cdp.shot('03_review.png');
 

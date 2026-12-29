@@ -4,7 +4,7 @@ import { AppError } from './errors.js';
 
 export const MAX_FILE_SIZE = 20 * 1024 * 1024; // 20MB (NFR-103)
 
-// 지원 형식: 텍스트 PDF는 텍스트 레이어가 있는 문서만 처리한다.
+// 지원 형식: 글자가 없는 PDF(스캔)는 글자 인식 엔진을 쓸 수 있을 때만 처리한다.
 export const SUPPORTED_EXTENSIONS = ['txt', 'csv', 'xlsx', 'docx', 'hwpx', 'hwp', 'pdf'];
 export const PLANNED_EXTENSIONS = [];
 export const REJECTED_EXTENSIONS = {

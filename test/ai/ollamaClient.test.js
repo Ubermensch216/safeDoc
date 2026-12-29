@@ -150,7 +150,7 @@ describe('청크 분석 요청', () => {
     expect(body.model).toBe('gemma4:e2b');
     expect(body.options.temperature).toBe(0); // 모델 기본값 1을 반드시 덮어써야 한다
     expect(body.think).toBe(false);
-    expect(body.keep_alive).toBe('10m'); // 7.2GB 재로딩 방지
+    expect(body.keep_alive).toBe('10m'); // 모델 재로딩 방지
     // 시스템 프롬프트(1,507토큰) + 표가 많은 3,000자 구간(최대 4,100토큰) + 출력을 담아야 한다
     expect(body.options.num_ctx).toBe(8192);
     expect(body.options.num_predict).toBeGreaterThanOrEqual(3072);
