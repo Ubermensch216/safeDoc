@@ -11,7 +11,7 @@ import { parseDocument, analyze, buildResult } from './core/analyzer.js';
 import { applyToText } from './core/deidentify.js';
 import { buildMappingTable, mappingTableToBlob } from './core/mappingTable.js';
 import { buildSummary, summaryToBlob } from './core/summary.js';
-import { findUncoveredOccurrences, countBodyResidue, describeRecheck } from './core/residue.js';
+import { findUncoveredOccurrences, countBodyResidue, describeManualChecks, describeRecheck } from './core/residue.js';
 import { applyAllowList, denyListCandidates, resetDenySeq } from './core/orgLists.js';
 import { PRESETS, DEFAULT_PRESET, LEGAL_BASES, presetPolicies } from './core/presets.js';
 import { buildReportHwpx, buildReportPrintHtml, HIDDEN_STATUS_LABELS } from './core/reportDoc.js';
@@ -507,6 +507,11 @@ async function executeDeidentify() {
     } else {
       warnBox.hidden = true;
     }
+
+    // 자동으로 검사하지 못한 부분 (그림·도장·포함 개체 등)
+    const manualText = describeManualChecks(hygiene);
+    $('#manual-check-warning').hidden = !manualText;
+    $('#manual-check-warning').textContent = `⚠ ${manualText}`;
 
     // 결과 파일 재검사 (보고서 P0) — 본문과 본문 밖을 한 알림으로 (둘을 따로 띄우면 모순처럼 읽힌다)
     const residueBox = $('#residue-warning');

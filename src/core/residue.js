@@ -95,3 +95,10 @@ export function describeRecheck({ checked = false, residueHidden = 0, residuePar
   sentences.push('반출 전에 확인하십시오.');
   return { level: 'warn', text: sentences.join(' ') };
 }
+
+/** 자동으로 검사하지 못해 사람이 봐야 하는 항목의 안내 문구. 없으면 빈 문자열 */
+export function describeManualChecks({ items = [] } = {}) {
+  const manual = items.filter((i) => i.status === 'manual' && i.count > 0);
+  if (manual.length === 0) return '';
+  return `자동으로 검사하지 못한 부분이 있습니다: ${manual.map((i) => `${i.label} ${i.count}`).join(', ')}. 결과 파일을 열어 직접 확인하십시오.`;
+}

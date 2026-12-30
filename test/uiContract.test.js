@@ -21,7 +21,7 @@ describe('전면 개편 UI 계약', () => {
   it('AI 탐지 중에도 검토할 수 있고, 확실 항목 묶음·누락 점검·문서 검사·재검사 결과를 보여 준다', () => {
     expect(html).not.toContain('읽기 전용');
     expect(main).not.toContain('onReadOnlyChange');
-    for (const id of ['triage-bar', 'btn-triage-confirm', 'confirm-residue', 'btn-residue-add', 'confirm-hidden-items', 'residue-warning', 'hygiene-ok', 'legal-basis', 'preset-options', 'btn-download-report', 'btn-print-report', 'queue-bar', 'demo-banner']) {
+    for (const id of ['triage-bar', 'btn-triage-confirm', 'confirm-residue', 'btn-residue-add', 'confirm-hidden-items', 'residue-warning', 'manual-check-warning', 'hygiene-ok', 'legal-basis', 'preset-options', 'btn-download-report', 'btn-print-report', 'queue-bar', 'demo-banner']) {
       expect(html).toContain(`id="${id}"`);
     }
     expect(html).toContain('data-status="certain"');

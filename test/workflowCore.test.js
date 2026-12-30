@@ -2,7 +2,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
-import { findUncoveredOccurrences, countBodyResidue, describeRecheck } from '../src/core/residue.js';
+import { findUncoveredOccurrences, countBodyResidue, describeManualChecks, describeRecheck } from '../src/core/residue.js';
 import { isCertain, certainCandidates } from '../src/core/triage.js';
 import {
   applyAllowList, denyListCandidates, buildOrgSettings, parseOrgSettings, normalizeList,
@@ -183,5 +183,17 @@ describe('검토 상태와 묶음 확인 기록', () => {
     const c = {};
     setReviewState(c, REVIEW_STATES.PENDING, { userModified: false });
     expect(c.selected).toBe(false);
+  });
+});
+
+describe('직접 확인 필요 안내', () => {
+  it('자동으로 검사하지 못한 항목만 알린다', () => {
+    const items = [
+      { label: '그림', count: 2, status: 'manual' },
+      { label: '메모', count: 1, status: 'handled' },
+    ];
+    expect(describeManualChecks({ items })).toContain('그림 2.');
+    expect(describeManualChecks({ items })).not.toContain('메모');
+    expect(describeManualChecks({ items: items.slice(1) })).toBe('');
   });
 });

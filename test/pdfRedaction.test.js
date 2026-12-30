@@ -1,7 +1,5 @@
 // PDF 가림의 픽셀 회귀시험: 결과 그림을 "가릴 글자를 처음부터 그리지 않은 PDF"와 비교한다.
-// @napi-rs/canvas는 pdfjs-dist가 Node용으로 함께 설치하는 패키지다.
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { createCanvas, loadImage } from '@napi-rs/canvas';
 import {
   PDFDocument, PDFName, PDFRawStream, degrees, pushGraphicsState, popGraphicsState, beginText, endText,
   setFontAndSize, setTextMatrix, setCharacterSpacing, setWordSpacing, setCharacterSqueeze, showText,
@@ -11,21 +9,11 @@ import fontkit from '@pdf-lib/fontkit';
 import { tokenFontBytes } from '../src/assets/tokenFont.js';
 import { PII_TYPES } from '../src/detect/types.js';
 import { parsePdf, buildPdfResult, sanitizeForFont, TOKEN_CHARS } from '../src/parsers/pdf.js';
+import { compareInk, pixels, renderPage, stubBrowserCanvas } from './helpers/pdfPixels.js';
 
-const INK = 128; // 이보다 어두우면 글자 획으로 본다
 const SIZE = 14;
 
-beforeAll(() => {
-  const toBlob = (canvas) => new Blob([canvas.toBuffer('image/png')], { type: 'image/png' });
-  vi.stubGlobal('document', {
-    createElement: () => {
-      const canvas = createCanvas(1, 1);
-      canvas.toBlob = (done) => done(toBlob(canvas));
-      return canvas;
-    },
-  });
-  vi.stubGlobal('createImageBitmap', async (blob) => loadImage(Buffer.from(await blob.arrayBuffer())));
-});
+beforeAll(stubBrowserCanvas);
 afterAll(() => vi.unstubAllGlobals());
 
 /** parts를 이어 그리되 skip번째 조각은 자리만 비운다 */
@@ -62,14 +50,6 @@ async function makePdf(parts, { skip = -1, spacing = 0, word = 0, squeeze = 100,
   return (await doc.save()).buffer;
 }
 
-async function pixels(png) {
-  const image = await loadImage(Buffer.from(png));
-  const ctx = createCanvas(image.width, image.height).getContext('2d');
-  ctx.drawImage(image, 0, 0);
-  const { data } = ctx.getImageData(0, 0, image.width, image.height);
-  return { width: image.width, height: image.height, dark: (i) => data[i * 4 + 3] > 0 && data[i * 4] < INK };
-}
-
 async function redact(buffer, secret, replacementText = '') {
   const parsed = await parsePdf(buffer, { render: true });
   const start = parsed.text.indexOf(secret);
@@ -85,27 +65,9 @@ async function compare(parts, options = {}) {
   const actual = await pixels(await renderPage(await result.save()));
   const expected = await pixels(await renderPage(await makePdf(parts, { ...options, skip: secretIndex })));
   expect([actual.width, actual.height]).toEqual([expected.width, expected.height]);
-  let leaked = 0;
-  let damaged = 0;
-  let kept = 0;
-  for (let i = 0; i < actual.width * actual.height; i++) {
-    if (expected.dark(i)) kept += 1;
-    if (actual.dark(i) && !expected.dark(i)) leaked += 1;
-    if (!actual.dark(i) && expected.dark(i)) damaged += 1;
-  }
+  const { leaked, damaged, kept } = compareInk(actual, expected);
   expect(kept).toBeGreaterThan(100); // 남길 글자가 실제로 그려졌는지
   return { leaked, damaged };
-}
-
-async function renderPage(bytes) {
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const task = pdfjs.getDocument({ data: new Uint8Array(bytes) });
-  const page = await (await task.promise).getPage(1);
-  const viewport = page.getViewport({ scale: 2 });
-  const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
-  await page.render({ canvasContext: canvas.getContext('2d'), viewport, intent: 'print' }).promise;
-  await task.destroy();
-  return canvas.toBuffer('image/png');
 }
 
 const NAME_LINE = ['Wide iii llll 성명 ', '주민이', ' 전화 010-1234-5678 iiii'];

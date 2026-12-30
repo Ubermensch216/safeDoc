@@ -1,36 +1,62 @@
-// PDF 글자 하나하나의 실제 위치 계산
+// PDF 글자 하나하나의 실제 위치 계산 (본문·입력 칸·주석)
 // pdf.js의 getTextContent는 줄 단위 위치만 준다. 가림 상자가 글자와 어긋나지 않도록
 // 그리기 명령(operator list)을 pdf.js 캔버스와 같은 방식으로 따라가며 글자 시작·끝 좌표를 구한다.
 
 import { OPS, Util } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 const DEFAULT_FONT_SCALE = 0.001;
+const IMAGE_OPS = new Set(Object.entries(OPS)
+  .filter(([name]) => /^paint.*Image/.test(name) && name !== 'paintSolidColorImageMask').map(([, fn]) => fn));
+// 경로 자료의 명령(이동·직선·3차 곡선·2차 곡선·닫기)별 좌표 개수
+const PATH_ARGS = [2, 2, 6, 4, 0];
+const PATH_CURVE = 2;
 const INITIAL_STATE = {
   ctm: null, textMatrix: [1, 0, 0, 1, 0, 0],
   x: 0, y: 0, lineX: 0, lineY: 0, leading: 0, rise: 0,
-  charSpacing: 0, wordSpacing: 0, hScale: 1, fontSize: 0, direction: 1, fontScale: DEFAULT_FONT_SCALE,
+  charSpacing: 0, wordSpacing: 0, hScale: 1, fontSize: 0, direction: 1, fontScale: DEFAULT_FONT_SCALE, vertical: false,
 };
 
 function applyPoint(m, x, y) {
   return { x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5] };
 }
 
+function countCurves(path) {
+  if (!path?.length) return 0;
+  let curves = 0;
+  for (let i = 0; i < path.length; i += 1 + (PATH_ARGS[path[i]] ?? 0)) if (path[i] === PATH_CURVE) curves += 1;
+  return curves;
+}
+
+const boundsOf = (points) => {
+  const [xs, ys] = [points.map((p) => p.x), points.map((p) => p.y)];
+  const [x, y] = [Math.min(...xs), Math.min(...ys)];
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+};
+
+const newGroup = () => ({ glyphs: [], images: 0, paths: 0, curves: 0 });
+
 /**
- * 쪽의 모든 글자 위치를 그리는 순서대로 돌려준다.
+ * 쪽에 그려지는 글자의 위치와 그림·선의 개수를 본문과 주석(입력 칸 포함)별로 모은다.
+ * reliable이 false인 글자는 위치를 믿을 수 없다(세로쓰기, 뒤집힌 글자).
  * @param {{ fnArray: number[], argsArray: any[] }} opList
  * @param {number[]} baseMatrix PDF 사용자 좌표 → 보이는 쪽 좌표(왼쪽 아래 원점)
  * @param {(name: string) => any} getFont pdf.js 글꼴 객체 조회
- * @returns {{ str: string, start: {x,y}, end: {x,y} }[]}
+ * @returns {{ body: Group, annotations: Map<string, Group & { area: {x,y,width,height} }> }}
+ *   Group: { glyphs: { str, start: {x,y}, end: {x,y}, angle, fontH, isSpace, reliable }[], images, paths, curves }
  */
-export function collectGlyphs(opList, baseMatrix, getFont) {
-  const glyphs = [];
+export function collectDrawn(opList, baseMatrix, getFont) {
+  const body = newGroup();
+  const annotations = new Map();
+  let group = body;
   const stack = [];
   let s = { ...INITIAL_STATE, ctm: baseMatrix };
 
   const setFont = (name, size) => {
     s.fontSize = Math.abs(size);
     s.direction = size < 0 ? -1 : 1;
-    s.fontScale = getFont(name)?.fontMatrix?.[0] || DEFAULT_FONT_SCALE;
+    const font = getFont(name);
+    s.fontScale = font?.fontMatrix?.[0] || DEFAULT_FONT_SCALE;
+    s.vertical = Boolean(font?.vertical);
   };
   const moveText = (x, y) => {
     s.x = s.lineX += x;
@@ -40,6 +66,9 @@ export function collectGlyphs(opList, baseMatrix, getFont) {
     const m = Util.transform(s.ctm, s.textMatrix);
     const hScale = s.hScale * s.direction;
     let advance = 0;
+    const angle = Math.atan2(m[1], m[0]);
+    const fontH = s.fontSize * Math.hypot(m[2], m[3]) || 1;
+    const reliable = !s.vertical && hScale > 0;
     const at = (d) => applyPoint(m, s.x + d * hScale, s.y + s.rise);
     for (const g of items) {
       if (typeof g === 'number') {
@@ -48,14 +77,25 @@ export function collectGlyphs(opList, baseMatrix, getFont) {
       }
       if (!g) continue;
       const width = g.width * s.fontSize * s.fontScale;
-      glyphs.push({ str: g.unicode, start: at(advance), end: at(advance + width) });
+      group.glyphs.push({
+        str: g.unicode || '', start: at(advance), end: at(advance + width), angle, fontH, isSpace: Boolean(g.isSpace), reliable,
+      });
       advance += width + ((g.isSpace ? s.wordSpacing : 0) + s.charSpacing) * s.direction;
     }
     s.x += advance * hScale;
   };
 
+  const beginAnnotation = ([id, rect, transform, matrix]) => {
+    stack.length = 0;
+    const [x0, y0, x1, y1] = rect;
+    group = { ...newGroup(), area: boundsOf([[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y]) => applyPoint(baseMatrix, x, y))) };
+    annotations.set(id, group);
+    s = { ...INITIAL_STATE, ctm: Util.transform(Util.transform(baseMatrix, transform), matrix) };
+  };
+
   opList.fnArray.forEach((fn, i) => {
     const args = opList.argsArray[i];
+    if (IMAGE_OPS.has(fn)) group.images += 1;
     switch (fn) {
       case OPS.save: stack.push({ ...s }); break;
       case OPS.restore: case OPS.paintFormXObjectEnd: s = stack.pop() || s; break;
@@ -83,10 +123,17 @@ export function collectGlyphs(opList, baseMatrix, getFont) {
         for (const [key, value] of args[0]) if (key === 'Font') setFont(value[0], value[1]);
         break;
       case OPS.showText: show(args[0]); break;
+      case OPS.constructPath:
+        if (args[0] === OPS.endPath) break; // 자르기 영역만 정하고 그리지는 않는다
+        group.paths += 1;
+        group.curves += countCurves(args[1]?.[0]);
+        break;
+      case OPS.beginAnnotation: beginAnnotation(args); break;
+      case OPS.endAnnotation: group = body; break;
       default:
     }
   });
-  return glyphs;
+  return { body, annotations };
 }
 
 // 텍스트 추출은 공백을 만들거나 지우고 일부 글자를 호환 정규화한다. 공백을 빼고 비교한다.

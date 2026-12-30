@@ -47,7 +47,7 @@ export function reportSections(summary) {
   if (hygiene.sweptCount > 0) notes.push(`본문 밖 사본 ${hygiene.sweptCount}곳을 본문과 같은 문구로 바꿨습니다.`);
   if (summary.excludedCount > 0) notes.push(`처리에서 제외한 후보 ${summary.excludedCount}건은 결과 문서에 원문 그대로 남아 있습니다.`);
   if (summary.ai?.enabled && !summary.ai.completed) notes.push('AI 추가 탐지가 끝까지 완료되지 않았습니다. 미검사 구간은 사람이 직접 확인했습니다.');
-  if ((hygiene.items || []).some((i) => i.status === 'manual')) notes.push('그림·포함 개체 속 글자는 자동 검사 대상이 아니므로 별도로 확인해야 합니다.');
+  if ((hygiene.items || []).some((i) => i.status === 'manual')) notes.push('그림·포함 개체·도장처럼 글자로 읽지 못한 부분은 자동 검사 대상이 아니므로 별도로 확인해야 합니다.');
 
   return { rows, counts, typeRows, actionRows, hiddenRows, notes };
 }
