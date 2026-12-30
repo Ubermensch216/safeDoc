@@ -3,6 +3,7 @@
 // 값과 겉모양이 다를 수 있고, 그림에 남는 것은 겉모양이기 때문이다.
 
 import { AnnotationType, normalizeUnicode } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { rangeOf } from './pdfGlyphs.js';
 
 const FLAG_INVISIBLE = 1;
 const FLAG_HIDDEN = 2;
@@ -35,8 +36,7 @@ const isParallel = (a, b) => Math.cos(a.angle - b.angle) > 0.9999;
 
 function areaRange(area, angle) {
   const corners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([i, j]) => ({ x: area.x + area.width * i, y: area.y + area.height * j, angle }));
-  const range = (values) => [Math.min(...values), Math.max(...values)];
-  return { along: range(corners.map(alongOf)), across: range(corners.map(acrossOf)) };
+  return { along: rangeOf(corners.map(alongOf)), across: rangeOf(corners.map(acrossOf)) };
 }
 
 /**
@@ -56,15 +56,20 @@ export function annotationLines(group, annotation = {}) {
     const continues = line && isParallel(line, start)
       && Math.abs(acrossOf(start) - acrossOf(line)) < line.fontH * 0.5 && gap > -line.fontH;
     if (!continues) {
-      line = { str: '', x: g.start.x, y: g.start.y, width: 0, fontH: g.fontH, angle: g.angle, charOffsets: [0], reliable: true };
+      line = { str: '', x: g.start.x, y: g.start.y, width: 0, fontH: g.fontH, angle: g.angle, charOffsets: [0], charInks: [], reliable: true };
       lines.push(line);
     } else if (!comb && gap > line.fontH * WORD_GAP && !/\s$/.test(line.str) && str.trim()) {
       line.str += ' ';
       line.charOffsets.push(line.width + gap);
+      line.charInks.push(null);
     }
     const from = alongOf(start) - alongOf(line);
     line.charOffsets[line.str.length] = from;
-    for (let k = 1; k <= str.length; k++) line.charOffsets.push(from + (width * k) / str.length);
+    const ink = rangeOf(g.ink.map((p) => alongOf({ ...p, angle: line.angle }) - alongOf(line)));
+    for (let k = 1; k <= str.length; k++) {
+      line.charOffsets.push(from + (width * k) / str.length);
+      line.charInks.push(ink);
+    }
     line.str += str;
     line.width = from + width;
     line.reliable &&= g.reliable;
@@ -145,7 +150,7 @@ function insertBelow(pieces, block) {
 
 // 본문 한 조각에 라벨이 여럿이면('성명: ____ 연락처: ____') 칸 바로 앞의 빈칸에서 나눈다
 function splitAt(seg, position) {
-  const { str, charOffsets } = seg;
+  const { str, charOffsets, charInks } = seg;
   if (!charOffsets || position >= charOffsets[str.length] - 1) return [seg, null];
   let at = 0;
   for (let i = 1; i < str.length; i++) {
@@ -154,8 +159,8 @@ function splitAt(seg, position) {
   while (at > 0 && /[\s_…]/.test(str[at - 1])) at -= 1;
   if (at === 0) return [seg, null];
   return [
-    { ...seg, str: str.slice(0, at), charOffsets: charOffsets.slice(0, at + 1) },
-    { ...seg, str: str.slice(at), charOffsets: charOffsets.slice(at) },
+    { ...seg, str: str.slice(0, at), charOffsets: charOffsets.slice(0, at + 1), charInks: charInks.slice(0, at) },
+    { ...seg, str: str.slice(at), charOffsets: charOffsets.slice(at), charInks: charInks.slice(at) },
   ];
 }
 

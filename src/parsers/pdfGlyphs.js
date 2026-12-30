@@ -5,6 +5,8 @@
 import { OPS, Util } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 const DEFAULT_FONT_SCALE = 0.001;
+// 획의 범위를 재지 못한 글자가 차지한다고 보는 높이 (글자 크기 대비). 기울인 글자의 좌우 범위에 쓴다.
+const DEFAULT_INK = { top: 0.8, bottom: -0.2 };
 const IMAGE_OPS = new Set(Object.entries(OPS)
   .filter(([name]) => /^paint.*Image/.test(name) && name !== 'paintSolidColorImageMask').map(([, fn]) => fn));
 // 경로 자료의 명령(이동·직선·3차 곡선·2차 곡선·닫기)별 좌표 개수
@@ -13,7 +15,7 @@ const PATH_CURVE = 2;
 const INITIAL_STATE = {
   ctm: null, textMatrix: [1, 0, 0, 1, 0, 0],
   x: 0, y: 0, lineX: 0, lineY: 0, leading: 0, rise: 0,
-  charSpacing: 0, wordSpacing: 0, hScale: 1, fontSize: 0, direction: 1, fontScale: DEFAULT_FONT_SCALE, vertical: false,
+  charSpacing: 0, wordSpacing: 0, hScale: 1, font: null, fontSize: 0, direction: 1, fontScale: DEFAULT_FONT_SCALE, vertical: false,
 };
 
 function applyPoint(m, x, y) {
@@ -33,6 +35,8 @@ const boundsOf = (points) => {
   return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 };
 
+export const rangeOf = (values) => [Math.min(...values), Math.max(...values)];
+
 const newGroup = () => ({ glyphs: [], images: 0, paths: 0, curves: 0 });
 
 /**
@@ -41,10 +45,11 @@ const newGroup = () => ({ glyphs: [], images: 0, paths: 0, curves: 0 });
  * @param {{ fnArray: number[], argsArray: any[] }} opList
  * @param {number[]} baseMatrix PDF 사용자 좌표 → 보이는 쪽 좌표(왼쪽 아래 원점)
  * @param {(name: string) => any} getFont pdf.js 글꼴 객체 조회
+ * @param {Function|null} measureInk 획 범위 측정 (pdfInk.js)
  * @returns {{ body: Group, annotations: Map<string, Group & { area: {x,y,width,height} }> }}
- *   Group: { glyphs: { str, start: {x,y}, end: {x,y}, angle, fontH, isSpace, reliable }[], images, paths, curves }
+ *   Group: { glyphs: { str, start: {x,y}, end: {x,y}, ink: {x,y}[], angle, fontH, isSpace, reliable }[], images, paths, curves }
  */
-export function collectDrawn(opList, baseMatrix, getFont) {
+export function collectDrawn(opList, baseMatrix, getFont, measureInk = null) {
   const body = newGroup();
   const annotations = new Map();
   let group = body;
@@ -55,6 +60,7 @@ export function collectDrawn(opList, baseMatrix, getFont) {
     s.fontSize = Math.abs(size);
     s.direction = size < 0 ? -1 : 1;
     const font = getFont(name);
+    s.font = font;
     s.fontScale = font?.fontMatrix?.[0] || DEFAULT_FONT_SCALE;
     s.vertical = Boolean(font?.vertical);
   };
@@ -69,7 +75,12 @@ export function collectDrawn(opList, baseMatrix, getFont) {
     const angle = Math.atan2(m[1], m[0]);
     const fontH = s.fontSize * Math.hypot(m[2], m[3]) || 1;
     const reliable = !s.vertical && hScale > 0;
-    const at = (d) => applyPoint(m, s.x + d * hScale, s.y + s.rise);
+    const at = (d, up = 0) => applyPoint(m, s.x + d * hScale, s.y + s.rise + up);
+    // 획이 들어가는 사각형의 네 모서리 (기울이거나 돌린 글자는 모서리도 함께 움직인다)
+    const inkOf = (g, start, width) => {
+      const box = measureInk?.(s.font, g, s.fontSize) || { ...DEFAULT_INK, left: 0, right: width / (s.fontSize || 1) };
+      return [box.left, box.right].flatMap((d) => [box.bottom, box.top].map((up) => at(start + d * s.fontSize, up * s.fontSize)));
+    };
     for (const g of items) {
       if (typeof g === 'number') {
         advance -= (g * s.fontSize) / 1000;
@@ -78,7 +89,7 @@ export function collectDrawn(opList, baseMatrix, getFont) {
       if (!g) continue;
       const width = g.width * s.fontSize * s.fontScale;
       group.glyphs.push({
-        str: g.unicode || '', start: at(advance), end: at(advance + width), angle, fontH, isSpace: Boolean(g.isSpace), reliable,
+        str: g.unicode || '', start: at(advance), end: at(advance + width), ink: inkOf(g, advance, width), angle, fontH, isSpace: Boolean(g.isSpace), reliable,
       });
       advance += width + ((g.isSpace ? s.wordSpacing : 0) + s.charSpacing) * s.direction;
     }
@@ -144,11 +155,11 @@ const matchLength = (str, at, glyph) => {
 };
 
 /**
- * 텍스트 조각의 글자별 시작 거리(길이 str.length + 1)를 구한다.
+ * 텍스트 조각의 글자별 시작 거리(길이 str.length + 1)와 획의 범위(길이 str.length, 공백은 null)를 구한다.
  * 글자와 위치가 모두 맞을 때만 돌려주고, 하나라도 어긋나면 null이다.
  * @param {{ str: string, x: number, y: number, angle: number, fontH: number }} seg
  * @param {number} from glyphs에서 찾기 시작할 위치
- * @returns {{ offsets: number[], next: number } | null}
+ * @returns {{ offsets: number[], inks: ([number, number] | null)[], next: number } | null}
  */
 export function alignGlyphs(seg, glyphs, from) {
   for (let first = from; first < glyphs.length; first++) {
@@ -158,13 +169,30 @@ export function alignGlyphs(seg, glyphs, from) {
   return null;
 }
 
-function tryAlign(seg, glyphs, first) {
-  const { str, fontH } = seg;
+// 조각의 시작점 기준으로 진행 방향의 거리(along)와 기준선에서 벗어난 거리(across)
+function segmentAxes(seg) {
   const cos = Math.cos(seg.angle);
   const sin = Math.sin(seg.angle);
-  const along = (p) => (p.x - seg.x) * cos + (p.y - seg.y) * sin;
-  const across = (p) => Math.abs((p.y - seg.y) * cos - (p.x - seg.x) * sin);
+  return {
+    along: (p) => (p.x - seg.x) * cos + (p.y - seg.y) * sin,
+    across: (p) => Math.abs((p.y - seg.y) * cos - (p.x - seg.x) * sin),
+  };
+}
+
+/** 글자를 하나씩 맞추지 못한 조각: 조각 자리에 그려지는 모든 글자의 획 범위 [시작, 끝] */
+export function inkWithin(seg, glyphs) {
+  const { along, across } = segmentAxes(seg);
+  const slack = seg.fontH * 0.5;
+  const inks = glyphs.filter(({ start }) => across(start) <= slack && along(start) >= -slack && along(start) <= seg.width + slack)
+    .flatMap(({ ink }) => ink.map(along));
+  return inks.length > 0 ? rangeOf(inks) : null;
+}
+
+function tryAlign(seg, glyphs, first) {
+  const { str, fontH } = seg;
+  const { along, across } = segmentAxes(seg);
   const offsets = new Array(str.length + 1).fill(null);
+  const inks = new Array(str.length).fill(null);
   let g = first;
   let end = 0;
 
@@ -178,11 +206,15 @@ function tryAlign(seg, glyphs, first) {
     const stop = along(glyphs[g].end);
     // 조각의 첫 글자는 조각 시작점에, 다음 글자는 앞 글자 뒤쪽에 있어야 한다
     if (g === first ? Math.abs(start) > fontH * 0.5 && !/^\s/.test(str) : start < end - fontH * 0.5) return null;
-    for (let k = 0; k < length; k++) offsets[i + k] = start + ((stop - start) * k) / length;
+    const ink = rangeOf(glyphs[g].ink.map(along));
+    for (let k = 0; k < length; k++) {
+      offsets[i + k] = start + ((stop - start) * k) / length;
+      inks[i + k] = ink;
+    }
     end = stop;
     i += length;
     g += 1;
   }
   offsets[str.length] = end;
-  return { offsets, next: g };
+  return { offsets, inks, next: g };
 }

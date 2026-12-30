@@ -217,7 +217,7 @@ Ollama나 Node.js는 필요 없습니다. 창을 여는 데 쓰는 Microsoft Web
 ```bash
 npm run dev        # Vite 개발 서버
 npm run build      # 단일 HTML 프로덕션 빌드 (dist/index.html)
-npm test           # Vitest 단위 테스트 (27파일 383개)
+npm test           # Vitest 단위 테스트 (28파일 390개)
 npm run eval       # 규칙 단독 탐지 정확도 평가
 npm run eval:ai    # 규칙 vs 규칙+AI 비교 평가 (Ollama 필요)
 npm run testdocs   # test/documents/ 시험 문서 6종 재생성

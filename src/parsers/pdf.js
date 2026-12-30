@@ -9,7 +9,8 @@ import fontkit from '@pdf-lib/fontkit';
 import { tokenFontBytes } from '../assets/tokenFont.js';
 import { AppError } from '../core/errors.js';
 import { ocrLinesToSegments } from './ocr.js';
-import { alignGlyphs, collectDrawn } from './pdfGlyphs.js';
+import { alignGlyphs, collectDrawn, inkWithin } from './pdfGlyphs.js';
+import { createInkMeter } from './pdfInk.js';
 import {
   acrossOf, alongOf, annotationLines, inspectAnnotation, placeAnnotations, toHiddenItems,
 } from './pdfForms.js';
@@ -59,10 +60,23 @@ const MIN_OUTLINE_CURVES = 10; // 이보다 곡선이 많으면 글자를 윤곽
 async function pageDrawings(page, baseMatrix) {
   try {
     const opList = await withRenderTimeout(page.getOperatorList({ intent: 'print' }));
-    return collectDrawn(opList, baseMatrix, (name) => (page.commonObjs.has(name) ? page.commonObjs.get(name) : null));
+    const fonts = await withRenderTimeout(loadFonts(page, opList));
+    return collectDrawn(opList, baseMatrix, (name) => fonts.get(name), createInkMeter());
   } catch {
     return null;
   }
+}
+
+// 쪽에서 쓰는 글꼴을 준비될 때까지 기다려 모은다. 준비 전에는 글꼴의 방향·크기와 획의 범위를 알 수 없다.
+async function loadFonts(page, { fnArray, argsArray }) {
+  const { OPS } = pdfjsLib;
+  const names = new Set(fnArray.flatMap((fn, i) => {
+    if (fn === OPS.setFont) return [argsArray[i][0]];
+    return fn === OPS.setGState ? argsArray[i][0].filter(([key]) => key === 'Font').map(([, value]) => value[0]) : [];
+  }));
+  return new Map(await Promise.all([...names].map((name) => new Promise((resolve) => {
+    page.commonObjs.get(name, (font) => resolve([name, font]));
+  }))));
 }
 
 // 쪽을 PNG로 그린다 (원문 텍스트 레이어 제거용)
@@ -105,7 +119,10 @@ function bodyPieces(content, glyphs, toPage) {
     // 세그먼트 구분자: 줄이 바뀌면 줄바꿈, 같은 줄에서 간격이 있으면 공백
     let sep = '\n';
     if (sameLine) sep = alongOf(seg) - (alongOf(prev) + prev.width) > WORD_GAP ? ' ' : '';
-    pieces.push({ seg: { ...seg, charOffsets: aligned?.offsets || null }, sep });
+    const position = aligned
+      ? { charOffsets: aligned.offsets, charInks: aligned.inks }
+      : { charOffsets: null, inkRange: vertical ? null : inkWithin(seg, glyphs) };
+    pieces.push({ seg: { ...seg, ...position }, sep });
     prev = seg;
   }
   return pieces;
@@ -301,17 +318,23 @@ export function sanitizeForFont(s) {
 // 글자 위치를 모르는 조각(글자 인식 결과, 세로쓰기 등)은 원문 획이 남지 않도록 전체를 지운다.
 function wholeSegment(seg) {
   const pad = Math.max(1.5, seg.fontH * 0.12);
-  return { start: -pad, width: seg.width + pad * 2 };
+  const [first, last] = seg.inkRange || [0, seg.width];
+  const start = Math.min(0, first) - pad;
+  return { start, width: Math.max(seg.width, last) + pad - start };
 }
 
 // 글자 위치가 정확하면 옆 글자에 닿는 쪽은 넓히지 않는다(번짐 1픽셀은 burnRedactions가 지운다).
 // 빈칸 쪽은 기울임체처럼 칸을 벗어나는 획까지 지우도록 넓힌다.
+// 획이 글자 폭을 벗어나면(대체 글꼴, 기울임체) 옆 글자가 잘리더라도 획의 끝까지 지운다.
 function padBetweenGlyphs(text, seg, from, to, { offset, width }) {
   const pad = seg.fontH * 0.1;
   const isBlank = (ch) => ch === undefined || /\s/.test(ch);
   const left = isBlank(text[seg.globalStart + from - 1]) ? pad : 0;
   const right = isBlank(text[seg.globalStart + to]) ? pad : 0;
-  return { start: offset - left, width: width + left + right };
+  const inks = seg.charInks.slice(from, to).filter(Boolean);
+  const start = Math.min(offset - left, ...inks.map(([first]) => first));
+  const end = Math.max(offset + width + right, ...inks.map(([, last]) => last));
+  return { start, width: end - start };
 }
 
 // 가림 상자 하나의 기하 정보 (PDF 좌표, 왼쪽 아래 원점)
