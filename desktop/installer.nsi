@@ -150,7 +150,7 @@ Function FindWebView
   ${EndIf}
 FunctionEnd
 
-Section
+Section "" PROGRAM
   !insertmacro WaitUntilClosed
 
   ; 앞 버전이 설치한 파일은 앞 버전의 제거 프로그램이 안다. 모델과 바로가기는 남긴다.
@@ -213,7 +213,19 @@ Section
     StrCpy $FinishText "$FinishText$\r$\n$\r$\nAI 모델은 아직 준비되지 않았습니다. 규칙으로 찾는 기능은 지금도 쓸 수 있습니다.$\r$\n설치 파일을 다시 실행하면 모델을 이어서 준비합니다."
   ${EndIf}
 
-  ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+  ; 앱 목록에 보이는 크기(KB). ${GetSize}는 2GB가 넘는 파일을 세지 못하므로 모델은 64비트 크기로 더한다.
+  SectionGetSize ${PROGRAM} $0
+  FindFirst $1 $2 "$INSTDIR\models\*.gguf*"
+  ${DoWhile} $2 != ""
+    StrCpy $5 "$INSTDIR\models\$2"
+    System::Call 'kernel32::GetCompressedFileSizeW(w r5, *i 0 r3) i .r4'
+    IntOp $3 $3 << 22
+    IntOp $4 $4 >>> 10
+    IntOp $0 $0 + $3
+    IntOp $0 $0 + $4
+    FindNext $1 $2
+  ${Loop}
+  FindClose $1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" $0
 SectionEnd
 
