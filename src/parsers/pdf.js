@@ -9,6 +9,7 @@ import fontkit from '@pdf-lib/fontkit';
 import { tokenFontBytes } from '../assets/tokenFont.js';
 import { AppError } from '../core/errors.js';
 import { ocrLinesToSegments } from './ocr.js';
+import { alignGlyphs, collectGlyphs } from './pdfGlyphs.js';
 
 const MAX_PAGES = 500; // 기술명세서 Ⅺ-3 처리 한도
 const RENDER_SCALE = 2; // 페이지 이미지 해상도 배율
@@ -45,28 +46,25 @@ function withRenderTimeout(promise) {
 }
 
 // 같은 줄 판정 임계값(pt)
-const LINE_Y_TOLERANCE = 2.5;
+const LINE_TOLERANCE = 2.5;
+const SAME_ANGLE_COS = 0.9999; // 각도 차 약 0.8도. cos로 비교해 180도와 -180도를 같게 본다
 const WORD_GAP = 1.0;
 
-// 브라우저 글꼴 측정값을 PDF 텍스트 항목 폭에 맞게 정규화한다.
-// 측정할 수 없는 환경에서는 null을 반환하고 전체 폭 비례 계산으로 안전하게 폴백한다.
-function measureCharOffsets(ctx, text, width, fontH, fontFamily) {
-  if (!ctx || !text || text.length > 500 || width <= 0) return null;
+// 쪽의 글자별 위치. 실패하면 빈 목록을 돌려주고, 그 쪽은 조각 전체를 가린다(alignGlyphs 참고).
+async function pageGlyphs(page, baseMatrix) {
   try {
-    ctx.font = `${Math.max(fontH, 1)}px "${String(fontFamily || 'sans-serif').replace(/"/g, '')}"`;
-    const measured = [0];
-    for (let i = 1; i <= text.length; i++) measured.push(ctx.measureText(text.slice(0, i)).width);
-    const total = measured[measured.length - 1];
-    if (!Number.isFinite(total) || total <= 0) return null;
-    return measured.map((v) => (v / total) * width);
+    const opList = await withRenderTimeout(page.getOperatorList({ annotationMode: pdfjsLib.AnnotationMode.DISABLE }));
+    return collectGlyphs(opList, baseMatrix, (name) => (page.commonObjs.has(name) ? page.commonObjs.get(name) : null));
   } catch {
-    return null;
+    return [];
   }
 }
 
 // 세그먼트 일부가 차지하는 시작 거리와 폭을 계산한다.
-// charOffsets가 있으면 실제 글자 폭을, 없으면 기존 길이 비례값을 사용한다.
+// charOffsets가 있으면 실제 글자 위치를, 없으면(글자 인식 결과) 길이 비례값을 사용한다.
+// 글자 위치를 확인하지 못한 조각(wholeOnly)은 원문이 남지 않도록 전체를 돌려준다.
 export function sliceGeometry(seg, from, to) {
+  if (seg.wholeOnly) return { offset: 0, width: seg.width };
   const len = seg.str.length || 1;
   const safeFrom = Math.max(0, Math.min(len, from));
   const safeTo = Math.max(safeFrom, Math.min(len, to));
@@ -77,6 +75,22 @@ export function sliceGeometry(seg, from, to) {
   return {
     offset: seg.width * (safeFrom / len),
     width: seg.width * ((safeTo - safeFrom) / len),
+  };
+}
+
+// 텍스트 조각의 위치·방향·크기 (보이는 쪽 좌표)
+function itemGeometry(item, vertical, toPage, unit) {
+  const m = pdfjsLib.Util.transform(toPage, item.transform);
+  const fontH = Math.hypot(m[2], m[3]) || item.height * unit || 10;
+  const angle = Math.atan2(m[1], m[0]);
+  if (!vertical) return { str: item.str, x: m[4], y: m[5], width: item.width * unit, fontH, angle, wholeOnly: false };
+  // 세로쓰기: 글자 칸의 위쪽 가운데에서 아래로 진행한다. 진행 방향을 가로로 보고,
+  // 상자(기준선 아래 0.35 ~ 위 1.15)가 칸 가운데에 오도록 0.4만큼 옮긴다.
+  const down = angle - Math.PI / 2;
+  const shift = fontH * 0.4;
+  return {
+    str: item.str, x: m[4] + Math.sin(down) * shift, y: m[5] - Math.cos(down) * shift,
+    width: item.height * unit, fontH, angle: down, wholeOnly: true,
   };
 }
 
@@ -103,8 +117,6 @@ export async function parsePdf(buffer, { render = typeof document !== 'undefined
   const segments = [];
   const pageSizes = [];
   const pageImages = [];
-  const measureCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
-  const measureCtx = measureCanvas?.getContext('2d') || null;
   let text = '';
 
   for (let p = 1; p <= doc.numPages; p++) {
@@ -112,38 +124,46 @@ export async function parsePdf(buffer, { render = typeof document !== 'undefined
     const viewport = page.getViewport({ scale: 1 });
     pageSizes.push({ width: viewport.width, height: viewport.height });
 
+    // 쪽 회전(/Rotate)과 잘라내기 영역(CropBox)을 반영해 보이는 쪽 좌표(왼쪽 아래 원점)로 맞춘다.
+    // 맞추지 않으면 가림 상자가 글자와 다른 자리에 놓인다.
+    const toPage = pdfjsLib.Util.transform([1, 0, 0, -1, 0, viewport.height], viewport.transform);
+    const unit = Math.hypot(toPage[0], toPage[1]);
+
     const content = await page.getTextContent();
-    let prevY = null;
-    let prevXEnd = null;
+    const glyphs = content.items.some((item) => item.str?.trim()) ? await pageGlyphs(page, toPage) : [];
+    let glyphIndex = 0;
+    let prevAcross = null;
+    let prevAngle = null;
+    let prevEnd = null;
     for (const item of content.items) {
       if (!item.str || item.str.length === 0) continue;
-      const x = item.transform[4];
-      const y = item.transform[5];
-      const fontH = Math.hypot(item.transform[1], item.transform[3]) || item.height || 10;
-      const angle = Math.atan2(item.transform[1], item.transform[0]);
-      const fontFamily = content.styles?.[item.fontName]?.fontFamily;
+      const seg = itemGeometry(item, content.styles?.[item.fontName]?.vertical, toPage, unit);
+      const aligned = seg.wholeOnly ? null : alignGlyphs(seg, glyphs, glyphIndex) || alignGlyphs(seg, glyphs, 0);
+      if (aligned) glyphIndex = aligned.next;
+      // 글자가 진행하는 방향(across: 줄 위치, along: 줄 안의 위치)을 기준으로 줄을 나눈다. 돌린 글자도 한 줄로 읽는다.
+      const across = seg.y * Math.cos(seg.angle) - seg.x * Math.sin(seg.angle);
+      const along = seg.x * Math.cos(seg.angle) + seg.y * Math.sin(seg.angle);
 
       // 세그먼트 구분자: 줄이 바뀌면 줄바꿈, 같은 줄에서 간격이 있으면 공백
       if (text.length > 0) {
-        if (prevY === null || Math.abs(y - prevY) > LINE_Y_TOLERANCE) text += '\n';
-        else if (x - prevXEnd > WORD_GAP) text += ' ';
+        const sameLine = prevAcross !== null && Math.cos(seg.angle - prevAngle) > SAME_ANGLE_COS
+          && Math.abs(across - prevAcross) <= LINE_TOLERANCE;
+        if (!sameLine) text += '\n';
+        else if (along - prevEnd > WORD_GAP) text += ' ';
       }
       const globalStart = text.length;
       text += item.str;
       segments.push({
+        ...seg,
         page: p - 1,
-        str: item.str,
-        x,
-        y,
-        width: item.width,
-        fontH,
-        angle,
-        charOffsets: measureCharOffsets(measureCtx, item.str, item.width, fontH, fontFamily),
+        charOffsets: aligned?.offsets || null,
+        wholeOnly: !aligned && item.str.trim().length > 0,
         globalStart,
         globalEnd: text.length,
       });
-      prevY = y;
-      prevXEnd = x + item.width;
+      prevAcross = across;
+      prevAngle = seg.angle;
+      prevEnd = along + seg.width;
     }
 
     if (render) {
@@ -173,10 +193,6 @@ export async function parsePdf(buffer, { render = typeof document !== 'undefined
     page.cleanup();
   }
   await loadingTask.destroy();
-  if (measureCanvas) {
-    measureCanvas.width = 0;
-    measureCanvas.height = 0;
-  }
 
   let ocrUsed = false;
   if (text.trim().length === 0) {
@@ -230,6 +246,23 @@ function sanitizeForFont(s) {
   return out;
 }
 
+// 위치가 추정값이면 경계의 획이 남지 않도록 양쪽을 넉넉히 가린다.
+function padEstimated(seg, { offset, width }) {
+  const pad = Math.max(1.5, seg.fontH * 0.12);
+  const start = Math.max(0, offset - pad);
+  return { start, width: Math.min(seg.width - start + pad, width + pad * 2) };
+}
+
+// 글자 위치가 정확하면 옆 글자에 닿는 쪽은 넓히지 않는다(번짐 1픽셀은 burnRedactions가 지운다).
+// 빈칸 쪽은 기울임체처럼 칸을 벗어나는 획까지 지우도록 넓힌다.
+function padBetweenGlyphs(text, seg, from, to, { offset, width }) {
+  const pad = seg.fontH * 0.1;
+  const isBlank = (ch) => ch === undefined || /\s/.test(ch);
+  const left = isBlank(text[seg.globalStart + from - 1]) ? pad : 0;
+  const right = isBlank(text[seg.globalStart + to]) ? pad : 0;
+  return { start: offset - left, width: width + left + right };
+}
+
 // 가림 상자 하나의 기하 정보 (PDF 좌표, 왼쪽 아래 원점)
 function redactionBoxes(parsed, c) {
   const boxes = [];
@@ -241,10 +274,9 @@ function redactionBoxes(parsed, c) {
     const angle = seg.angle || 0;
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
-    // 실제 글리프 경계의 안티앨리어싱 픽셀이 남지 않도록 사방에 보수적 여백을 둔다.
-    const padX = Math.max(1.5, seg.fontH * 0.12);
-    const start = Math.max(0, geometry.offset - padX);
-    const rw = Math.min(seg.width - start + padX, geometry.width + padX * 2);
+    const { start, width: rw } = seg.charOffsets
+      ? padBetweenGlyphs(parsed.text, seg, from, to, geometry)
+      : padEstimated(seg, geometry);
     const bottom = -seg.fontH * 0.35;
     boxes.push({
       page: seg.page, angle, seg, start,

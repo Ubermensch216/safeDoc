@@ -1,5 +1,6 @@
 // 치환 토큰 표시용 한글 서브셋 폰트 생성 (빌드 도구)
-// 원본: Noto Sans KR Regular (SIL Open Font License 1.1)
+// 원본: Noto Sans KR (SIL Open Font License 1.1) TrueType판. 가변 글꼴이면 Regular(400)로 고정한다.
+// CFF(.otf)는 쓰지 않는다 — pdf-lib의 fontkit이 CFF를 잘못 줄여 크롬·엣지에서 한글이 빈칸이 된다.
 // PDF 결과 파일에 치환 토큰([성명_001] 등)을 그리기 위한 최소 글리프만 포함한다.
 //
 // 사용법: node scripts/makeTokenFont.mjs <원본폰트경로>
@@ -23,12 +24,16 @@ for (let i = 0x20; i <= 0x7e; i++) chars += String.fromCharCode(i);
 chars += '성명주민번호외국인휴대전화이메일주소계좌카드여권사업자차량생년월일개인정보삭제';
 
 const original = readFileSync(srcPath);
-const subset = await subsetFont(original, chars, { targetFormat: 'truetype' });
+if (original.toString('latin1', 0, 4) === 'OTTO') {
+  console.error('CFF 글꼴입니다. TrueType(.ttf) 원본을 지정하십시오.');
+  process.exit(1);
+}
+const subset = await subsetFont(original, chars, { targetFormat: 'truetype', variationAxes: { wght: 400 } });
 
 mkdirSync(resolve(root, 'src/assets'), { recursive: true });
 const b64 = Buffer.from(subset).toString('base64');
 const module_ = `// 자동 생성 파일 — scripts/makeTokenFont.mjs 로 재생성
-// 원본: Noto Sans KR Regular (SIL Open Font License 1.1, https://fonts.google.com/noto)
+// 원본: Noto Sans KR Regular, TrueType (SIL Open Font License 1.1, https://fonts.google.com/noto)
 // PDF 치환 토큰 표시용 서브셋 (한글 ${[...new Set(chars)].filter((c) => c > '\\u1000').length}자 + ASCII)
 export const TOKEN_FONT_BASE64 = '${b64}';
 

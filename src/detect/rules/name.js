@@ -487,8 +487,13 @@ function detectContextualNames(text, otherPiiRanges, confirmedNames, addVariants
     if (m.index > 0 && /[가-힣]/.test(text[m.index - 1])) continue;
     if (INANIMATE_PARTICLE_SUFFIX.test(raw) || isNonNameWord(raw)) continue;
 
-    const variants = nameVariants(raw);
-    const base = variants[variants.length - 1];
+    const stripped = nameVariants(raw);
+    const base = stripped[stripped.length - 1];
+    // 표의 칸 안에는 조사가 붙지 않는다("왕리메이 920514-…"). 네 번째 글자를 조사로 떼지 않는다.
+    const variants = stripped[0] !== raw && raw.length === 4 && AMBIGUOUS_PARTICLES.test(raw)
+      && isTabularPosition(text, m.index, m.index + raw.length, otherPiiRanges)
+      ? [raw, ...stripped]
+      : stripped;
     if (base.length < 2 || base.length > 4 || isNonNameWord(base)) continue;
     if (COMMON_WORDS_UNLESS_LABELED.has(base)) continue;
     // 뒤가 한글이나 숫자이면 복합어·직급·코드의 일부이므로 제외 ("공업6급"의 "공업" 등)
