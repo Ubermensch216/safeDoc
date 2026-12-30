@@ -61,10 +61,9 @@ async function pageGlyphs(page, baseMatrix) {
 }
 
 // 세그먼트 일부가 차지하는 시작 거리와 폭을 계산한다.
-// charOffsets가 있으면 실제 글자 위치를, 없으면(글자 인식 결과) 길이 비례값을 사용한다.
-// 글자 위치를 확인하지 못한 조각(wholeOnly)은 원문이 남지 않도록 전체를 돌려준다.
+// charOffsets가 있으면 실제 글자 위치를, 없으면 길이 비례 추정값을 사용한다.
+// 추정값은 치환 문구를 놓을 자리로만 쓴다. 지울 범위는 redactionBoxes가 정한다.
 export function sliceGeometry(seg, from, to) {
-  if (seg.wholeOnly) return { offset: 0, width: seg.width };
   const len = seg.str.length || 1;
   const safeFrom = Math.max(0, Math.min(len, from));
   const safeTo = Math.max(safeFrom, Math.min(len, to));
@@ -83,14 +82,14 @@ function itemGeometry(item, vertical, toPage, unit) {
   const m = pdfjsLib.Util.transform(toPage, item.transform);
   const fontH = Math.hypot(m[2], m[3]) || item.height * unit || 10;
   const angle = Math.atan2(m[1], m[0]);
-  if (!vertical) return { str: item.str, x: m[4], y: m[5], width: item.width * unit, fontH, angle, wholeOnly: false };
+  if (!vertical) return { str: item.str, x: m[4], y: m[5], width: item.width * unit, fontH, angle };
   // 세로쓰기: 글자 칸의 위쪽 가운데에서 아래로 진행한다. 진행 방향을 가로로 보고,
   // 상자(기준선 아래 0.35 ~ 위 1.15)가 칸 가운데에 오도록 0.4만큼 옮긴다.
   const down = angle - Math.PI / 2;
   const shift = fontH * 0.4;
   return {
     str: item.str, x: m[4] + Math.sin(down) * shift, y: m[5] - Math.cos(down) * shift,
-    width: item.height * unit, fontH, angle: down, wholeOnly: true,
+    width: item.height * unit, fontH, angle: down,
   };
 }
 
@@ -137,8 +136,9 @@ export async function parsePdf(buffer, { render = typeof document !== 'undefined
     let prevEnd = null;
     for (const item of content.items) {
       if (!item.str || item.str.length === 0) continue;
-      const seg = itemGeometry(item, content.styles?.[item.fontName]?.vertical, toPage, unit);
-      const aligned = seg.wholeOnly ? null : alignGlyphs(seg, glyphs, glyphIndex) || alignGlyphs(seg, glyphs, 0);
+      const vertical = content.styles?.[item.fontName]?.vertical;
+      const seg = itemGeometry(item, vertical, toPage, unit);
+      const aligned = vertical ? null : alignGlyphs(seg, glyphs, glyphIndex) || alignGlyphs(seg, glyphs, 0);
       if (aligned) glyphIndex = aligned.next;
       // 글자가 진행하는 방향(across: 줄 위치, along: 줄 안의 위치)을 기준으로 줄을 나눈다. 돌린 글자도 한 줄로 읽는다.
       const across = seg.y * Math.cos(seg.angle) - seg.x * Math.sin(seg.angle);
@@ -157,7 +157,6 @@ export async function parsePdf(buffer, { render = typeof document !== 'undefined
         ...seg,
         page: p - 1,
         charOffsets: aligned?.offsets || null,
-        wholeOnly: !aligned && item.str.trim().length > 0,
         globalStart,
         globalEnd: text.length,
       });
@@ -234,10 +233,10 @@ export async function parsePdf(buffer, { render = typeof document !== 'undefined
 }
 
 // 서브셋 폰트에 없는 글자는 '*'로 대체 (치환 토큰 외 임의 문자 방어)
-const TOKEN_CHARS = new Set(
+export const TOKEN_CHARS = new Set(
   [...'성명주민번호외국인휴대전화이메일주소계좌카드여권사업자차량생년월일삭제개인정보'],
 );
-function sanitizeForFont(s) {
+export function sanitizeForFont(s) {
   let out = '';
   for (const ch of s) {
     const code = ch.codePointAt(0);
@@ -246,11 +245,10 @@ function sanitizeForFont(s) {
   return out;
 }
 
-// 위치가 추정값이면 경계의 획이 남지 않도록 양쪽을 넉넉히 가린다.
-function padEstimated(seg, { offset, width }) {
+// 글자 위치를 모르는 조각(글자 인식 결과, 세로쓰기 등)은 원문 획이 남지 않도록 전체를 지운다.
+function wholeSegment(seg) {
   const pad = Math.max(1.5, seg.fontH * 0.12);
-  const start = Math.max(0, offset - pad);
-  return { start, width: Math.min(seg.width - start + pad, width + pad * 2) };
+  return { start: -pad, width: seg.width + pad * 2 };
 }
 
 // 글자 위치가 정확하면 옆 글자에 닿는 쪽은 넓히지 않는다(번짐 1픽셀은 burnRedactions가 지운다).
@@ -276,10 +274,11 @@ function redactionBoxes(parsed, c) {
     const sin = Math.sin(angle);
     const { start, width: rw } = seg.charOffsets
       ? padBetweenGlyphs(parsed.text, seg, from, to, geometry)
-      : padEstimated(seg, geometry);
+      : wholeSegment(seg);
     const bottom = -seg.fontH * 0.35;
     boxes.push({
-      page: seg.page, angle, seg, start,
+      page: seg.page, angle, seg,
+      label: seg.charOffsets ? { start, width: rw } : { start: geometry.offset, width: geometry.width },
       x: seg.x + cos * start - sin * bottom,
       y: seg.y + sin * start + cos * bottom,
       w: rw,
@@ -351,35 +350,30 @@ export async function buildPdfResult(parsed, applied) {
       pages.push(page);
     }
 
+    // 그림이 없는 경우(시험 환경)에도 같은 위치를 덮는다. 문구보다 먼저 모두 그려야 옆 문구를 덮지 않는다.
+    for (const b of perCandidate.flatMap((p) => p.boxes)) {
+      pages[b.page].drawRectangle({
+        x: b.x, y: b.y, width: b.w, height: b.h,
+        rotate: degrees((b.angle * 180) / Math.PI),
+        color: rgb(1, 1, 1),
+      });
+    }
+
     for (const { c, boxes } of perCandidate) {
-      let first = true;
-      for (const b of boxes) {
-        const page = pages[b.page];
-        // 그림이 없는 경우(시험 환경)에도 같은 위치를 덮는다
-        page.drawRectangle({
-          x: b.x, y: b.y, width: b.w, height: b.h,
-          rotate: degrees((b.angle * 180) / Math.PI),
-          color: rgb(1, 1, 1),
-        });
-        if (first) {
-          // 시작 세그먼트 위치에 치환 토큰 표시 (영역 폭에 맞게 축소)
-          const { seg, start, angle } = b;
-          const cos = Math.cos(angle);
-          const sin = Math.sin(angle);
-          const label = sanitizeForFont(c.replacementText);
-          let size = seg.fontH * 0.9;
-          const labelWidth = font.widthOfTextAtSize(label, size);
-          const available = Math.max(b.w, 20);
-          if (labelWidth > available) size *= available / labelWidth;
-          size = Math.max(size, 4);
-          page.drawText(label, {
-            x: seg.x + cos * start, y: seg.y + sin * start, size, font,
-            rotate: degrees((angle * 180) / Math.PI),
-            color: rgb(0.1, 0.1, 0.1),
-          });
-          first = false;
-        }
-      }
+      if (boxes.length === 0) continue;
+      // 시작 세그먼트 위치에 치환 토큰 표시 (영역 폭에 맞게 축소)
+      const { page, seg, angle, label: place } = boxes[0];
+      const label = sanitizeForFont(c.replacementText);
+      let size = seg.fontH * 0.9;
+      const labelWidth = font.widthOfTextAtSize(label, size);
+      const available = Math.max(place.width, 20);
+      if (labelWidth > available) size *= available / labelWidth;
+      size = Math.max(size, 4);
+      pages[page].drawText(label, {
+        x: seg.x + Math.cos(angle) * place.start, y: seg.y + Math.sin(angle) * place.start, size, font,
+        rotate: degrees((angle * 180) / Math.PI),
+        color: rgb(0.1, 0.1, 0.1),
+      });
     }
 
     const bytes = await pdfDoc.save();

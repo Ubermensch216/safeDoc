@@ -9,7 +9,8 @@ import {
 } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { tokenFontBytes } from '../src/assets/tokenFont.js';
-import { parsePdf, buildPdfResult, sliceGeometry } from '../src/parsers/pdf.js';
+import { PII_TYPES } from '../src/detect/types.js';
+import { parsePdf, buildPdfResult, sanitizeForFont, TOKEN_CHARS } from '../src/parsers/pdf.js';
 
 const INK = 128; // 이보다 어두우면 글자 획으로 본다
 const SIZE = 14;
@@ -28,7 +29,7 @@ beforeAll(() => {
 afterAll(() => vi.unstubAllGlobals());
 
 /** parts를 이어 그리되 skip번째 조각은 자리만 비운다 */
-async function makePdf(parts, { skip = -1, spacing = 0, word = 0, squeeze = 100, rotate = 0, crop = null, x = 60, y = 120, form = false } = {}) {
+async function makePdf(parts, { skip = -1, spacing = 0, word = 0, squeeze = 100, rotate = 0, tilt = 0, split = false, crop = null, x = 60, y = 120, form = false } = {}) {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   const font = await doc.embedFont(tokenFontBytes());
@@ -36,9 +37,17 @@ async function makePdf(parts, { skip = -1, spacing = 0, word = 0, squeeze = 100,
   const key = page.node.newFontDictionary('F', font.ref);
   const ops = [pushGraphicsState(), beginText(), setFontAndSize(key, SIZE), setCharacterSpacing(spacing), setWordSpacing(word), setCharacterSqueeze(squeeze)];
   let cursor = x;
+  const [cos, sin] = [Math.cos(tilt), Math.sin(tilt)];
   parts.forEach((part, i) => {
-    ops.push(setTextMatrix(1, 0, 0, 1, cursor, y));
-    if (i !== skip) ops.push(showText(font.encodeText(part)));
+    const show = (str, at) => ops.push(setTextMatrix(cos, sin, -sin, cos, x + (at - x) * cos, y + (at - x) * sin), showText(font.encodeText(str)));
+    if (i !== skip && split) {
+      // 값 한가운데서 글자 크기가 아주 조금 달라져 조각이 나뉘는 경우
+      const half = part.slice(0, 2);
+      show(half, cursor);
+      ops.push(setFontAndSize(key, SIZE - 0.01));
+      show(part.slice(2), cursor + font.widthOfTextAtSize(half, SIZE));
+      ops.push(setFontAndSize(key, SIZE));
+    } else if (i !== skip) show(part, cursor);
     cursor += (font.widthOfTextAtSize(part, SIZE) + spacing * [...part].length) * (squeeze / 100);
   });
   page.pushOperators(...ops, endText(), popGraphicsState());
@@ -113,6 +122,10 @@ describe('PDF 가림 픽셀', () => {
     ['180도 돌린 쪽', NAME_LINE, { rotate: 180 }],
     ['잘라내기 영역이 있는 쪽', NAME_LINE, { crop: [40, 60, 360, 120] }],
     ['양식 개체 안의 글자', NAME_LINE, { form: true }],
+    ['쪽 안에서 기울여 쓴 글', NAME_LINE, { tilt: Math.PI / 9 }],
+    ['여러 조각에 걸친 값', NAME_LINE, { split: true }],
+    ['조각 맨 앞의 값', ['', '010-5678-1234', ' 번호 iiii WWWW'], {}],
+    ['조각 맨 뒤의 값', ['번호 iiii WWWW ', '010-5678-1234', ''], {}],
   ])('%s: 원문 획이 남지 않고 옆 글자가 잘리지 않는다', async (_name, parts, options) => {
     const { leaked, damaged } = await compare(parts, options);
     expect(leaked).toBe(0);
@@ -149,13 +162,54 @@ describe('PDF 세로쓰기', () => {
   });
 });
 
-describe('글자 위치를 확인하지 못한 조각', () => {
-  it('일부만 가려야 해도 조각 전체를 가린다', () => {
-    expect(sliceGeometry({ str: 'abcd', width: 40, charOffsets: null, wholeOnly: true }, 1, 2)).toEqual({ offset: 0, width: 40 });
+describe('글자 인식(OCR) 결과의 가림', () => {
+  // 폭이 크게 다른 글자가 섞인 낱말. 길이 비례로 자리를 추정하면 원문 획이 남는다.
+  const WORD = 'iiiiiiii010-1234-5678WWWW';
+  const SECRETS = ['010-1234-5678'];
+
+  async function scanned(secrets, labels) {
+    const parsed = await parsePdf(await makePdf([WORD]), { render: true });
+    const [seg] = parsed.segments;
+    const scan = { ...parsed, segments: [{ ...seg, charOffsets: null, ocr: true }] };
+    const applied = secrets.map((value, i) => {
+      const start = parsed.text.indexOf(value);
+      return { start, end: start + value.length, replacementText: labels[i] };
+    });
+    return (await buildPdfResult(scan, applied)).arrayBuffer();
+  }
+
+  it('자리를 추정만 할 수 있는 낱말은 전체를 지운다', async () => {
+    const image = await pixels(await renderPage(await scanned(SECRETS, [''])));
+    let ink = 0;
+    for (let i = 0; i < image.width * image.height; i++) if (image.dark(i)) ink += 1;
+    expect(ink).toBe(0);
+  });
+
+  it('한 낱말에 값이 둘이면 치환 문구가 둘 다 보인다', async () => {
+    const both = await pixels(await renderPage(await scanned(['iiiiiiii', 'WWWW'], ['AAA', 'BBB'])));
+    const inkIn = (from, to) => {
+      let ink = 0;
+      for (let y = 0; y < both.height; y++) for (let x = from; x < to; x++) if (both.dark(y * both.width + x)) ink += 1;
+      return ink;
+    };
+    const middle = Math.round((60 + 90) * 2);
+    expect(inkIn(0, middle)).toBeGreaterThan(20);
+    expect(inkIn(middle, both.width)).toBeGreaterThan(20);
   });
 });
 
 describe('PDF 치환 문구 글꼴', () => {
+  it('유형별 치환 문구의 모든 글자가 글꼴에 있고 별표로 바뀌지 않는다', async () => {
+    const font = fontkit.create(tokenFontBytes());
+    const labels = Object.values(PII_TYPES).map((t) => `[${t.token}_001]`);
+    for (const ch of new Set([...labels.join(''), ...TOKEN_CHARS])) {
+      const glyph = font.glyphForCodePoint(ch.codePointAt(0));
+      expect(glyph.id, ch).toBeGreaterThan(0);
+      expect(glyph.path.commands.length, ch).toBeGreaterThan(0);
+    }
+    for (const label of labels) expect(sanitizeForFont(label)).toBe(label);
+  });
+
   it('크롬·엣지가 읽는 TrueType 글꼴로 넣는다', async () => {
     const blob = await redact(await makePdf(NAME_LINE), '주민이', '[성명_001]');
     const doc = await PDFDocument.load(await blob.arrayBuffer());
