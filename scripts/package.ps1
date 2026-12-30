@@ -61,6 +61,12 @@ foreach ($d in 'icons', 'ocr', 'pdfjs') {
     if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $stage $d) -Recurse }
 }
 
+# 제3자 라이선스 고지. 데스크톱판에만 든 것의 전문은 뺀다
+New-Item -ItemType Directory -Path (Join-Path $stage 'licenses') -Force | Out-Null
+foreach ($f in '고지.txt', 'web.txt', 'OFL-1.1.txt') {
+    Copy-Item -LiteralPath (Join-Path $root "desktop\licenses\$f") -Destination (Join-Path $stage 'licenses')
+}
+
 foreach ($f in Get-ChildItem -LiteralPath $stage -File -Recurse) {
     Write-Ok ("{0,-12} {1,8:N1} KB" -f $f.Name, ($f.Length / 1KB))
 }
