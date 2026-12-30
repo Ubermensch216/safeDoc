@@ -4,6 +4,16 @@ version = "1.1.0"
 description = "safeDoc 개인정보 비식별화 — 데스크톱 셸"
 edition = "2021"
 publish = false
+default-run = "safedoc"
+
+[[bin]]
+name = "safedoc"
+path = "src/main.rs"
+
+# 설치 파일만 쓰는 모델 준비 도구. 앱에는 외부에서 내려받는 코드를 넣지 않는다.
+[[bin]]
+name = "model-setup"
+path = "src/model_setup/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -16,7 +26,12 @@ serde_json = "1"
 ureq = { version = "2", default-features = false }
 percent-encoding = "2"
 getrandom = "0.3"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading",
+    # model-setup
+    "Win32_Networking_WinHttp", "Win32_Security_Cryptography", "Win32_Storage_FileSystem",
+    "Win32_System_Power", "Win32_UI_Controls", "Win32_UI_WindowsAndMessaging",
+] }
 
 [profile.release]
 opt-level = "s"

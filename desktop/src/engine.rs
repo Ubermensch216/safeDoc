@@ -64,11 +64,20 @@ pub fn bundled() -> bool {
     app_dir().is_some_and(|d| d.join("engine").is_dir() || d.join("models").is_dir())
 }
 
+/// 빠진 파일을 되찾는 방법. 설치 파일로 설치했으면 제거 프로그램이 옆에 있다.
+fn recovery(dir: &Path) -> &'static str {
+    if dir.join("uninstall.exe").is_file() {
+        "safeDoc 설치 파일을 다시 실행하면 이어서 준비합니다."
+    } else {
+        "압축을 다시 풀어 주십시오."
+    }
+}
+
 /// (엔진, 모델, 초안 모델). 초안 모델(mtp-*.gguf)은 속도만 높이므로 없어도 된다.
 fn locate(dir: &Path) -> Result<(PathBuf, PathBuf, Option<PathBuf>), String> {
     let exe = dir.join("engine").join("llama-server.exe");
     if !exe.is_file() {
-        return Err("engine 폴더에서 AI 엔진 파일을 찾지 못했습니다. 압축을 다시 풀어 주십시오.".into());
+        return Err(format!("AI 엔진 파일이 없습니다(engine 폴더). {}", recovery(dir)));
     }
     let mut models: Vec<PathBuf> = std::fs::read_dir(dir.join("models"))
         .into_iter()
@@ -83,7 +92,7 @@ fn locate(dir: &Path) -> Result<(PathBuf, PathBuf, Option<PathBuf>), String> {
     let model = models
         .into_iter()
         .next()
-        .ok_or("models 폴더에서 AI 모델 파일을 찾지 못했습니다. 압축을 다시 풀어 주십시오.")?;
+        .ok_or_else(|| format!("AI 모델 파일이 없습니다(models 폴더). {}", recovery(dir)))?;
     Ok((exe, model, drafts.into_iter().next()))
 }
 
@@ -214,7 +223,8 @@ fn status(engine: &Engine) -> EngineStatus {
             *slot = None;
             if !was_ready {
                 return failed(format!(
-                    "AI 엔진이 시작하다가 멈췄습니다. 메모리가 부족하면 다른 프로그램을 닫고 다시 확인하고, 계속되면 압축을 다시 풀어 주십시오. ({code})"
+                    "AI 엔진이 시작하다가 멈췄습니다. 메모리가 부족하면 다른 프로그램을 닫고 다시 확인하고, 계속되면 {} ({code})",
+                    app_dir().map_or("압축을 다시 풀어 주십시오.", |d| recovery(&d))
                 ));
             }
         }
@@ -303,7 +313,10 @@ mod tests {
         std::fs::create_dir_all(dir.join("models")).unwrap();
         assert!(locate(&dir).unwrap_err().contains("engine"));
         std::fs::write(dir.join("engine/llama-server.exe"), b"").unwrap();
-        assert!(locate(&dir).unwrap_err().contains("models"));
+        assert!(locate(&dir).unwrap_err().contains("압축을 다시"));
+        std::fs::write(dir.join("uninstall.exe"), b"").unwrap();
+        let message = locate(&dir).unwrap_err();
+        assert!(message.contains("models") && message.contains("설치 파일을 다시 실행"));
         std::fs::write(dir.join("models/mtp-a.gguf"), b"").unwrap();
         assert!(locate(&dir).unwrap_err().contains("models"));
         std::fs::write(dir.join("models/z.gguf"), b"").unwrap();

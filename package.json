@@ -19,7 +19,8 @@
     "serve": "powershell -NoProfile -ExecutionPolicy Bypass -File deploy/serve.ps1",
     "package": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1",
     "desktop:build": "cd desktop && cargo tauri build --no-bundle",
-    "package:desktop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-desktop.ps1"
+    "package:desktop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-desktop.ps1",
+    "package:installer": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-desktop.ps1 -Installer"
   },
   "devDependencies": {
     "subset-font": "^2.5.0",

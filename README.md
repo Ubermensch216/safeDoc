@@ -6,7 +6,7 @@
 
 **safeDoc**은 문서 속 개인정보를 탐지하고 비식별 처리하는 **오프라인 업무 도구**입니다. 문서는 현재 PC 밖으로 나가지 않습니다. 규칙 기반 탐지에 이 PC에서 도는 소형 AI(Gemma 4 E2B)를 보조로 결합해 정형 정보뿐 아니라 문맥 속 성명·주소까지 찾습니다.
 
-AI 엔진까지 한 폴더에 담은 **데스크톱판**(`safeDoc.exe`)과, 브라우저에서 열고 AI는 [Ollama](https://ollama.com/)를 쓰는 **웹 버전**이 있습니다. 화면과 탐지 규칙은 같습니다.
+AI 엔진까지 갖춘 **데스크톱판**(`safeDoc.exe`)과, 브라우저에서 열고 AI는 [Ollama](https://ollama.com/)를 쓰는 **웹 버전**이 있습니다. 화면과 탐지 규칙은 같습니다.
 
 탐지 결과를 자동으로 적용하지 않습니다. 모든 후보를 사람이 **처리 / 제외**로 판단한 뒤에만 결과 문서를 만들고, 원본 파일은 변경하지 않습니다.
 
@@ -21,20 +21,31 @@ AI 엔진까지 한 폴더에 담은 **데스크톱판**(`safeDoc.exe`)과, 브�
 | | 방법 1. 데스크톱판 | 방법 2. 웹 버전 + Ollama |
 | :--- | :--- | :--- |
 | 대상 | 문서를 처리하려는 일반 사용자 | 개발자, 직접 빌드해 쓰는 사용자 |
-| 설치 | 없음(받은 폴더에서 `safeDoc.exe` 실행) | Node.js·npm 패키지·Ollama·모델(`setup.bat`이 자동 설치) |
-| 인터넷 | 필요 없음 | 설치할 때 필요 |
-| 크기 | 폴더 약 3.4GB(AI 모델 포함) | 모델 내려받기 약 4.6GB와 개발 도구 |
+| 설치 | 설치 파일 더블클릭(관리자 권한 필요 없음) | Node.js·npm 패키지·Ollama·모델(`setup.bat`이 자동 설치) |
+| 인터넷 | AI 모델을 받을 때만 필요(모델 파일이 있으면 필요 없음) | 설치할 때 필요 |
+| 크기 | 설치 파일 약 22MB, 설치 뒤 약 3.4GB(AI 모델 포함) | 모델 내려받기 약 4.6GB와 개발 도구 |
 
 ### 방법 1. 데스크톱판 (`safeDoc.exe`)
 
 > [!IMPORTANT]
-> **내려받을 수 있는 파일은 아직 공개하지 않았습니다.** 지금은 담당자가 개발 PC에서 만든 폴더를 USB나 공유 폴더로 전달받아야 합니다(만드는 방법은 [4장](#4-개발테스트)).
+> **내려받을 수 있는 파일은 아직 공개하지 않았습니다.** 지금은 담당자가 개발 PC에서 만든 설치 파일을 USB나 공유 폴더로 전달받아야 합니다(만드는 방법은 [4장](#4-개발테스트)).
 
-1. 받은 `safeDoc-v1.1.0-desktop` 폴더를 **통째로** 내 PC에 복사합니다.
-2. 폴더 안의 `safeDoc.exe`를 더블클릭합니다.
-3. 창에 문서를 끌어다 놓습니다. 위쪽 표시가 `AI 준비됨`으로 바뀌기 전에도 검토를 시작할 수 있습니다.
+1. 받은 `safeDoc-v1.1.0-setup.exe`를 더블클릭합니다.
+2. `다음`과 `설치`를 누릅니다. AI 모델(약 3.4GB)은 설치 중에 저절로 준비됩니다.
+   - 설치 파일과 같은 폴더(또는 그 아래 `models` 폴더)에 모델 파일이 있으면 확인한 뒤 복사하고, **인터넷에서 받지 않습니다.**
+   - 없으면 인터넷에서 받습니다. 중간에 끊기거나 그만두어도 설치는 끝나고, 설치 파일을 다시 실행하면 받던 데서 이어집니다.
+3. 바탕화면의 `safeDoc`을 실행하고 창에 문서를 끌어다 놓습니다. 위쪽 표시가 `AI 준비됨`으로 바뀌기 전에도 검토를 시작할 수 있습니다.
 
-끝낼 때는 창을 닫으면 됩니다. AI 엔진도 함께 종료됩니다. 자세한 안내는 폴더 안의 `사용법.txt`에 있습니다.
+Ollama나 Node.js는 필요 없습니다. 창을 여는 데 쓰는 Microsoft WebView2가 없는 PC에서는 설치 파일이 Microsoft에서 받아 함께 설치합니다. 끝낼 때는 창을 닫으면 AI 엔진도 함께 종료됩니다. 지우려면 Windows `설정 › 앱`에서 safeDoc을 제거합니다(문서는 지우지 않습니다). 자세한 안내는 설치 폴더의 `사용법.txt`에 있습니다.
+
+인터넷을 쓸 수 없는 PC에는 아래 두 파일을 설치 파일 옆에 함께 넣어 전달하세요. 파일 이름은 달라도 됩니다. 내용이 원본과 다르면 쓰지 않습니다.
+
+| 모델 파일 | 크기 | 받는 곳 |
+| :--- | ---: | :--- |
+| `gemma-4-E2B-it-ollama-6dd7ac24.gguf` | 3,502,493,472바이트 | [Ollama 저장소](https://registry.ollama.ai/v2/library/gemma4/blobs/sha256:6dd7ac24fe13a238898e16e253ebc7a72fa27fb83f2658c2f6c241df3af5937d) |
+| `mtp-gemma-4-E2B-it.gguf` (속도용, 없어도 됨) | 97,817,664바이트 | [Hugging Face](https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/0314792d7f1f7e229411f620751375812bb9faf2/mtp-gemma-4-E2B-it.gguf) |
+
+설치하지 않고 쓰려면 담당자에게 `safeDoc-v1.1.0-desktop` 폴더(약 3.4GB)를 받아 통째로 복사한 뒤 그 안의 `safeDoc.exe`를 실행해도 됩니다.
 
 받기 전에 알아 둘 점:
 
@@ -212,6 +223,7 @@ npm run eval:ai    # 규칙 vs 규칙+AI 비교 평가 (Ollama 필요)
 npm run testdocs   # test/documents/ 시험 문서 6종 재생성
 npm run eval:ai -- --engine <폴더>  # Ollama 대신 내장 엔진으로 평가 (engine\, models\ 가 있는 폴더)
 npm run package    # 폐쇄망 배포용 ZIP 생성 (release/)
+npm run package:installer  # 데스크톱 설치 파일 만들기 (release/, 약 22MB, 준비물은 아래)
 npm run package:desktop  # Ollama가 필요 없는 데스크톱 폴더 조립 (release/, 약 3.4GB, 준비물은 아래)
 npm run ocr:assets # 글자 인식 엔진·PDF 그림 해독기를 public/로 복사 (dev·build 전에 자동 실행)
 npm run desktop:build  # Tauri 데스크톱 껍데기 빌드 (Rust 필요, desktop/)
@@ -220,7 +232,9 @@ npm run screens    # README 화면 캡처 재촬영 (deploy/serve.ps1 -Port 8091
 
 > PowerShell 실행 정책으로 `npm`이 막히면 `npm.cmd`를 사용하세요.
 
-**데스크톱 폴더 만들기** — `npm run package:desktop`에는 Rust, Visual Studio의 C++ 빌드 도구, 그리고 저장소에 없는 엔진·모델 파일 3개가 필요합니다. 받을 주소와 놓을 위치, SHA-256은 [scripts/package-desktop.ps1](scripts/package-desktop.ps1) 위쪽에 있고, 해시가 다르면 조립을 멈춥니다. 결과는 `release/safeDoc-v1.1.0-desktop/` 폴더입니다. 2GB를 넘어 ZIP은 만들지 않습니다.
+**데스크톱 폴더 만들기** — `npm run package:desktop`에는 Rust, Visual Studio의 C++ 빌드 도구, 그리고 저장소에 없는 엔진·모델 파일 3개가 필요합니다. 놓을 위치는 [scripts/package-desktop.ps1](scripts/package-desktop.ps1) 위쪽에, 받을 주소와 SHA-256은 그 파일과 [desktop/models.json](desktop/models.json)에 있고, 해시가 다르면 조립을 멈춥니다. 결과는 `release/safeDoc-v1.1.0-desktop/` 폴더입니다. 2GB를 넘어 ZIP은 만들지 않습니다.
+
+**설치 파일 만들기** — `npm run package:installer`는 `release/safeDoc-v1.1.0-setup.exe`를 만들고 크기와 SHA-256을 출력합니다. Rust, C++ 빌드 도구, 엔진 파일과 함께 NSIS 3(`makensis.exe`)이 필요합니다. 모델은 설치 파일에 넣지 않으므로 없어도 되고, 받을 주소와 SHA-256은 [desktop/models.json](desktop/models.json)에 있습니다. 설치 화면과 제거 동작은 [desktop/installer.nsi](desktop/installer.nsi), 모델을 찾고 받는 부분은 `desktop/src/model_setup/`입니다.
 
 시험 관련 파일 위치:
 

@@ -14,6 +14,7 @@
    - 만든 곳: Google DeepMind (google/gemma-4-E2B-it)
    - 라이선스: Apache License 2.0 — 전문은 Apache-2.0.txt
      (확인한 곳: https://gemma.ai/resources/apache-2/, https://huggingface.co/google/gemma-4-E2B-it)
+   - 설치 파일에는 모델이 들어 있지 않습니다. 설치할 때 아래 배포처에서 바로 받거나, 이용자가 가진 파일을 복사합니다.
    - 변경 사실: 아래 두 파일은 배포처가 GGUF 형식으로 변환·양자화한 것이며, 이 프로그램은 이름만 바꾸고 내용은 고치지 않았습니다.
      gemma-4-E2B-it-ollama-6dd7ac24.gguf
        Ollama가 배포하는 gemma4:e2b의 모델 파일 (https://ollama.com/library/gemma4:e2b)
@@ -24,7 +25,15 @@
 4. Microsoft Visual C++ 런타임 (engine\msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll)
    - Visual Studio의 재배포 가능 파일이며 Microsoft 소프트웨어 사용 조건을 따릅니다.
 
-5. safeDoc.exe 안의 공개 소프트웨어 (화면과 문서 처리)
+5. Microsoft Edge WebView2 런타임
+   - 들어 있지 않습니다. PC에 없을 때만 설치 파일이 Microsoft 공식 주소에서 설치 프로그램을 받아 실행하며,
+     Microsoft 소프트웨어 사용 조건을 따릅니다.
+
+6. 설치 파일(safeDoc-v1.1.0-setup.exe)
+   - NSIS 3.13 (Nullsoft Scriptable Install System)으로 만들었습니다 — zlib/libpng License,
+     압축에 쓴 LZMA 모듈은 Common Public License 1.0(특별 예외 포함) (https://nsis.sourceforge.io/License)
+
+7. safeDoc.exe 안의 공개 소프트웨어 (화면과 문서 처리)
    - pdf.js 6.2.108 — Apache License 2.0 (https://mozilla.github.io/pdf.js/)
      함께 든 그림 해독기 JBIG2·OpenJPEG·qcms의 고지는 pdfjs-dist 배포본의 wasm 폴더에 있습니다.
    - tesseract.js 5.1.1, tesseract.js-core 5.1.1 — Apache License 2.0 (https://github.com/naptha/tesseract.js)
